@@ -1,0 +1,124 @@
+{
+  "GTFSRealtimeAPI": {
+    "url": [
+      "https://api.transport.nsw.gov.au/v2/gtfs/vehiclepos/sydneytrains"
+    ],
+    "tripsUrl": [
+      "https://api.transport.nsw.gov.au/v2/gtfs/realtime/sydneytrains"
+    ],
+    "keyHeader": "Authorization",
+    "fetchIntervalSeconds": 20,
+    "format": "GTFSRealtime",
+    "protocol": "protobuf",
+    "customProtobufPath": "sydneytrains.proto"
+  },
+  "GTFSStaticAPI": {
+    "url": "https://api.transport.nsw.gov.au/v1/publictransport/timetables/complete/gtfs",
+    "fetchIntervalDays": 1,
+    "keyHeader": "Authorization"
+  },
+  "stops": {
+    "fileName": "stops.txt",
+    "stopAliases": "stopAliases.json"
+  },
+  "trackBlocks": {
+    "fileName": "trackBlocks.kml"
+  },
+  "processingOptions": {
+    "pairTrains": false,
+    "displayThreshold": 600,
+    "removeStaleVehiclesHours": 24,
+    "cacheGTFS": false,
+    "cacheTrackedTrains": true,
+    "cacheIntervalSeconds": 360,
+    "mergeOnTripId": true,
+    "removeMissingTrains": true
+  },
+  "routeColors": {
+    "CTY": "#F37021",
+    "SCO": "#00447C",
+    "BMT": "#F99D1C",
+    "CCN": "#D11F2F",
+    "HUN": "#833134",
+    "SHL": "#00954C",
+    "NSN": "#F99D1C",
+    "WST": "#F99D1C",
+    "IWL": "#0098CD",
+    "T3": "#F37021",
+    "ESI": "#005AA3",
+    "CMB": "#C4258F",
+    "T6": "#7c3e21",
+    "OLY": "#6F818E",
+    "APS": "#00954C",
+    "NTH": "#D11F2F",
+    "RTTA_REV": "#ff00ff",
+    "RTTA_DEF": "#bfbfbf",
+    "OUT-OF-SERVICE": "#bf7fbf"
+  },
+  "LEDRailsAPI": {
+    "APIVersions": [ { "version": "100" } ],
+    "randomizeTimeOffset": true,
+    "colors": {
+      "OUT-OF-SERVICE": [191, 127, 191],
+      "RTTA_REV": [127, 0, 159],
+      "RTTA_DEF": [127, 0, 159],
+      "CTY_*": [255, 95, 0],
+      "CCN_*": [255, 0, 0],
+      "NTH_*": [255, 0, 0],
+      "HUN_*": [95, 0, 0],
+      "BMT_*": [255, 159, 0],
+      "NSN_*": [255, 159, 0],
+      "WST_*": [255, 159, 0],
+      "IWL_*": [0, 127, 127],
+      "T3_*": [255, 95, 0],
+      "ESI_*": [0, 0, 191],
+      "SCO_*": [0, 0, 191],
+      "CMB_*": [191, 0, 95],
+      "T6_*": [159, 95, 0],
+      "OLY_*": [127, 127, 110],
+      "APS_*": [0, 159, 0],
+      "SHL_*": [0, 159, 0]
+    },
+    "staticRouteColorKeys": {
+      "BMT": "BMT_*",
+      "CCN": "CCN_*",
+      "SCO": "SCO_*",
+      "T1": "WST_*",
+      "T2": "IWL_*",
+      "T3": "T3_*",
+      "T4": "ESI_*",
+      "T5": "CMB_*",
+      "T6": "T6_*",
+      "T7": "OLY_*",
+      "T8": "APS_*",
+      "T9": "NTH_*",
+      "76-31-sj2-1": "CTY_*",
+      "76-32-sj2-1": "CTY_*",
+      "76-33-sj2-1": "CTY_*",
+      "76-34-sj2-1": "CTY_*",
+      "76-35-sj2-1": "CTY_*",
+      "76-36-sj2-1": "CTY_*",
+      "76-223-sj2-1": "CTY_*",
+      "76-224-sj2-1": "CTY_*",
+      "76-243-sj2-1": "CTY_*",
+      "76-244-sj2-1": "CTY_*",
+      "76-427-sj2-1": "CTY_*",
+      "76-428-sj2-1": "CTY_*",
+      "76-445-sj2-1": "CTY_*",
+      "76-446-sj2-1": "CTY_*",
+      "76-621-sj2-1": "CTY_*",
+      "76-622-sj2-1": "CTY_*",
+      "76-623-sj2-1": "CTY_*",
+      "76-624-sj2-1": "CTY_*",
+      "76-631-sj2-1": "CTY_*",
+      "76-632-sj2-1": "CTY_*",
+      "76-633-sj2-1": "CTY_*",
+      "76-634-sj2-1": "CTY_*",
+      "76-635-sj2-1": "CTY_*",
+      "76-636-sj2-1": "CTY_*",
+      "76-641-sj2-1": "CTY_*",
+      "76-643-sj2-1": "CTY_*",
+      "76-644-sj2-1": "CTY_*"
+    }
+  }
+}

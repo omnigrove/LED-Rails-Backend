@@ -6,6 +6,10 @@
     "format": "FeedMessage",
     "protocol": "protobuf"
   },
+  "GTFSStaticAPI": {
+    "url": "https://static.opendata.metlink.org.nz/v1/gtfs/full.zip",
+    "fetchIntervalDays": 7
+  },
   "trainFilter": {
     "trip_ID": {
       "includes": ["RAIL"]
@@ -16,11 +20,30 @@
     "cacheGTFS": true,
     "cacheTrackedTrains": true,
     "cacheIntervalSeconds": 360,
-    "displayThreshold": 120,
-    "removeStaleVehiclesHours": 8760
+    "displayThreshold": 300,
+    "removeStaleVehiclesHours": 8760,
+    "timetableDwellTimeSeconds": 30
+  },
+  "timetableOverrides": {
+    "terminalBlocks": [100, 101, 102, 103, 104],
+    "routeTerminalBlocks": {
+      "2": 102,
+      "3": 101,
+      "4": 104,
+      "5": 103,
+      "6": 100
+    }
   },
   "trackBlocks": {
     "fileName": "trackBlocks.kml"
+  },
+  "routeColors": {
+    "OUT-OF-SERVICE": "#ff0000",
+    "2": "#d3d110",
+    "3": "#f28399",
+    "4": "#fdc909",
+    "5": "#f4892f",
+    "6": "#42c3dc"
   },
   "LEDRailsAPI": {
     "APIVersions": [{ "version": "100" }],

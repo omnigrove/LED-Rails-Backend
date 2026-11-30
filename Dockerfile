@@ -1,5 +1,5 @@
 # Dockerfile
-FROM oven/bun:1.3.14-alpine AS base
+FROM oven/bun:1.4.5-alpine AS base
 WORKDIR /usr/src/app
 
 # install dependencies into temp directory
@@ -22,6 +22,7 @@ COPY . .
 
 # copy production dependencies and source code into final image
 FROM base AS release
+ENV NODE_ENV=production
 WORKDIR /usr/src/app
 
 # 1. Copy only production modules

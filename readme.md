@@ -46,6 +46,7 @@ Replace `<city>` with a lowercase city code (e.g. `akl`, `wlg`, `mel`) and `<ver
 | `/<city>-ltm/api/vehicles/trains` | Filtered list of active trains    |
 | `/<city>-ltm/<version>.json`      | LED map update for the city board |
 | `/<city>-ltm/api/viewer`          | Preview for the PCB               |
+| `/<city>-ltm/api/tracked`         | Tracked train trails |
 | `/<city>-ltm/api/map`             | Map of the raw GTFS positions     |
 
 ## Configuration

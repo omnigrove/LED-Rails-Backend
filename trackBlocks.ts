@@ -1,10 +1,16 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { DOMParser } from '@xmldom/xmldom';
-import type { Entity, StopTimeUpdate } from 'gtfs-types';
-import { LOG_LABELS, log } from './customUtils';
+import { type RealtimeEntity, type StopTimeUpdate, getRouteId, getStopId, getTripId, getTripUpdate } from './gtfsRealtime';
+import { LOG_LABELS, log, findRouteValue } from './customUtils';
 import { calculateDistance } from './trainPairs';
 import type { RailNetwork } from './railNetwork';
+
+// Only the first few untimed stops (in feed order) are kept, so stops without times can't grow the list
+const UNTIMED_STOP_LIMIT = 4;
+
+// With mergeOnTripId, tracked trains on the same trip within this distance (metres) are treated as one train
+const TRIP_MERGE_MAX_DISTANCE_M = 10_000;
 
 export interface LEDRailsAPI {
     routeToColorId: Record<string, number>; // Map of route names to color IDs
@@ -34,22 +40,23 @@ interface LEDUpdate {
 }
 
 interface Platform {
-    blockNumber: number; // Track block number (ref from pcb) (e.g., D302 is 302)
-    stop_ids: string[] | undefined;    // GTFS stop_ids associated with this platform
-    isDefault: boolean | undefined; // Indicates if this is the default platform for the block (for express trains that don't stop at this station)
-    bearing: number | undefined; // Default bearing (Used if there are multiple default platforms)
-    routes: string[] | undefined;       // Allowed routes for this block, parsed from [ROUTE1,ROUTE2]
+    blockNumber: number;              // Track block number (ref from pcb) (e.g., D302 is 302)
+    stop_ids: string[] | undefined;   // GTFS stop_ids associated with this platform  (may include prev or next platforms if there are no cross overs)
+    excluded_stop_ids: string[] | undefined; // GTFS stop_ids that are explicitly excluded from this platform
+    isDefault: boolean | undefined;   // Indicates if this is the default platform for the block (for express trains that don't stop at this station)
+    bearing: number | undefined;      // Default bearing The direction of trains on this platform (used if there are multiple default platforms)
+    routes: string[] | undefined;     // Allowed gtfs routes for this platform
 }
 
 interface TrackBlock {
     blockNumber: number;                // Track block number (ref from pcb) (e.g., D302 is 302)
-    platforms: Platform[] | undefined;  // Array of platforms associated with this block
-    altBlock: number | undefined;       // Alternative block number (can be used if multiple trains are same block)
-    displayThreshold: number | undefined; // Optional display threshold in seconds
-    name: string;                       // Name of the KML Placemark (e.g. "302 - Parnell")
-    priority: boolean;                  // Indicates if trains should be put in this block first when blocks overlap
-    polygon: Array<[number, number]>;   // Array of [latitude, longitude] tuples
-    routes: string[] | undefined;       // Allowed routes for this block, parsed from [ROUTE1,ROUTE2]
+    platforms: Platform[] | undefined;  // Array of platform objects associated with this block
+    altBlock: number | undefined;       // Alternative block number (only use for akl and wlg where one block represents multiple tracks)
+    displayThreshold: number | undefined; // Optional display threshold in seconds (used at the end of routes so trains don't time out as the driver changes cabs)
+    name: string;                       // Readable Name (e.g. "blockNumber - StationName")
+    priority: boolean;                  // Indicates if trains should be put in this block first when blocks overlap (stations should have priority over inter-station blocks)
+    polygon: Array<[number, number]>;   // Array of gps bounding box corners [latitude, longitude] tuples
+    routes: string[] | undefined;       // Allowed gtfs routes for this block (used to improve junctions and complex stations)
 }
 
 export type TrackBlockMap = Map<number, TrackBlock>;
@@ -74,17 +81,24 @@ export interface TrainInfo {
 export function loadTrackBlocks(railNetwork: RailNetwork): void {
     const cityID = railNetwork.id;
     const defaultDisplayThreshold = railNetwork.config.processingOptions.displayThreshold ?? 300;
-    const filePath = railNetwork.config.trackBlocks?.fileName
+    const kmlFilePath = railNetwork.config.trackBlocks?.fileName
         ? path.resolve(railNetwork.configFolderPath, railNetwork.config.trackBlocks.fileName)
         : undefined;
+    const jsonFilePath = path.resolve(railNetwork.configFolderPath, "trackBlocks.json");
 
-    if (!filePath) {
-        railNetwork.trackBlocks = undefined;
-        railNetwork.maxDisplayThreshold = defaultDisplayThreshold;
+    if (!kmlFilePath || !fs.existsSync(kmlFilePath)) {
+        if (fs.existsSync(jsonFilePath)) {
+            loadTrackBlocksFromJson(railNetwork, jsonFilePath, defaultDisplayThreshold);
+        }
+        else {
+            railNetwork.trackBlocks = undefined;
+            railNetwork.trackBlockBoundingBox = undefined;
+            railNetwork.maxDisplayThreshold = defaultDisplayThreshold;
+        }
         return;
     }
 
-    const kmlContent = fs.readFileSync(filePath, 'utf-8');
+    const kmlContent = fs.readFileSync(kmlFilePath, 'utf-8');
     const doc = new DOMParser().parseFromString(kmlContent, 'text/xml');
     const loadedBlocks: TrackBlock[] = [];
 
@@ -117,12 +131,12 @@ export function loadTrackBlocks(railNetwork: RailNetwork): void {
                     if (!trimmedLine) continue; // Skip empty lines
 
                     // Split by comma if the comma is not between square brackets
-                    const parts = trimmedLine.split(/,(?![^\[]*\])/);
+                    const parts = trimmedLine.split(/,(?![^[]*\])/);
 
                     // Initialize variables with defaults
                     let blockNumber: number = 0;
-                    let stop_ids: string[] = [];
-                    let isDefault: boolean = false;
+                    const stop_ids: string[] = [];
+                    const excluded_stop_ids: string[] = [];
                     let bearing: number | undefined = undefined;
                     let routes: string[] | undefined = [];
 
@@ -134,27 +148,38 @@ export function loadTrackBlocks(railNetwork: RailNetwork): void {
                         }
                     }
 
-                    // Parse stop IDs from second part (index 1)
+                    // Parse stop IDs from second part (index 1). A leading ! excludes the stop from this platform
                     if (parts.length > 1 && parts[1]) {
                         const stopIdsPart = parts[1];
-                        // Extract all quoted values like "12260", "12261", etc
-                        const stopIdMatches = stopIdsPart.matchAll(/"([^"]+)"/g);
+                        // Extract all quoted values like "12260", "12261", or !"12262" for exclusions
+                        const stopIdMatches = stopIdsPart.matchAll(/(!?)"([^"]+)"/g);
                         for (const match of stopIdMatches) {
+                            const stopId = match[2]?.trim();
+                            if (!stopId) continue;
                             if (match[1]) {
-                                stop_ids.push(match[1].trim());
+                                excluded_stop_ids.push(stopId);
+                            } else {
+                                stop_ids.push(stopId);
                             }
                         }
 
                         // If no quoted values found but the part contains values, try splitting by semicolon
-                        if (stop_ids.length === 0 && stopIdsPart.length > 0) {
-                            stop_ids = stopIdsPart.split(';')
-                                .map(s => s.replace(/"/g, '').trim())
-                                .filter(s => s.length > 0);
+                        if (stop_ids.length === 0 && excluded_stop_ids.length === 0 && stopIdsPart.length > 0) {
+                            for (const token of stopIdsPart.split(';')) {
+                                const trimmed = token.trim();
+                                const stopId = trimmed.replace(/^!/, '').replace(/"/g, '').trim();
+                                if (!stopId) continue;
+                                if (trimmed.startsWith('!')) {
+                                    excluded_stop_ids.push(stopId);
+                                } else {
+                                    stop_ids.push(stopId);
+                                }
+                            }
                         }
                     }
 
                     // Parse isDefault by checking if "Default" appears in any part
-                    isDefault = parts.some(part => part === 'Default');
+                    const isDefault = parts.some(part => part === 'Default');
 
                     // Parse bearing by checking for pattern "XXXdeg" in any part
                     for (const part of parts) {
@@ -193,6 +218,7 @@ export function loadTrackBlocks(railNetwork: RailNetwork): void {
                     platforms.push({
                         blockNumber,
                         stop_ids,
+                        excluded_stop_ids,
                         isDefault,
                         bearing,
                         routes,
@@ -328,13 +354,49 @@ export function loadTrackBlocks(railNetwork: RailNetwork): void {
 
     if (loadedBlocks.length !== trackBlocks.size) {
         const overwrittenBlocks = loadedBlocks.length - trackBlocks.size;
-        log(cityID, `Duplicate block numbers found in ${railNetwork.config.trackBlocks.fileName}, ${overwrittenBlocks} blocks were overwritten.`);
+        const duplicateBlockNumbers = loadedBlocks.map(b => b.blockNumber).filter((num, index, arr) => arr.indexOf(num) !== index);
+        log(cityID, `Duplicate block numbers found in ${railNetwork.config.trackBlocks.fileName}, ${overwrittenBlocks} blocks were overwritten. Duplicate block numbers: ${[...new Set(duplicateBlockNumbers)].join(', ')}`);
     }
 
     // Save to json for debugging
-    // const debugOutputPath = path.resolve(railNetwork.configFolderPath, 'trackBlocks_debug.json');
-    // fs.writeFileSync(debugOutputPath, JSON.stringify(
-    //     Array.from(trackBlocks.values()), null, 2));
+    // saveToCache(railNetwork.id, "trackBlocks", Array.from(trackBlocks.values()));
+
+    railNetwork.trackBlocks = trackBlocks;
+    railNetwork.maxDisplayThreshold = maxDisplayThreshold;
+    railNetwork.trackBlockBoundingBox = trackBlockBoundingBox;
+}
+
+/**
+ * Loads track blocks from a JSON file (an array of TrackBlock objects, as written to the cache) into a TrackBlockMap.
+ *
+ * @param railNetwork Rail network configuration and state
+ * @param jsonFilePath Path to the trackBlocks.json file
+ * @param defaultDisplayThreshold Display threshold used when no block defines one
+ */
+function loadTrackBlocksFromJson(railNetwork: RailNetwork, jsonFilePath: string, defaultDisplayThreshold: number): void {
+    const blocks = JSON.parse(fs.readFileSync(jsonFilePath, 'utf-8')) as TrackBlock[];
+    const trackBlocks: TrackBlockMap = new Map<number, TrackBlock>();
+    let maxDisplayThreshold: number = defaultDisplayThreshold;
+    let trackBlockBoundingBox: { minLat: number; maxLat: number; minLon: number; maxLon: number } | undefined = undefined;
+
+    for (const block of blocks) {
+        trackBlocks.set(block.blockNumber, block);
+
+        if (block.displayThreshold !== undefined) {
+            maxDisplayThreshold = Math.max(maxDisplayThreshold, block.displayThreshold);
+        }
+
+        for (const [lat, lon] of block.polygon ?? []) {
+            if (!trackBlockBoundingBox) {
+                trackBlockBoundingBox = { minLat: lat, maxLat: lat, minLon: lon, maxLon: lon };
+            } else {
+                trackBlockBoundingBox.minLat = Math.min(trackBlockBoundingBox.minLat, lat);
+                trackBlockBoundingBox.maxLat = Math.max(trackBlockBoundingBox.maxLat, lat);
+                trackBlockBoundingBox.minLon = Math.min(trackBlockBoundingBox.minLon, lon);
+                trackBlockBoundingBox.maxLon = Math.max(trackBlockBoundingBox.maxLon, lon);
+            }
+        }
+    }
 
     railNetwork.trackBlocks = trackBlocks;
     railNetwork.maxDisplayThreshold = maxDisplayThreshold;
@@ -434,6 +496,23 @@ function isRouteAllowed(trainRoute: string, rules: string[] | undefined): boolea
 }
 
 /**
+ * Checks if a train is allowed to stop at a platform based on route and excluded stop IDs.
+ *
+ * @param train Train information
+ * @param platform Platform information
+ * @returns True if the train is allowed to stop at the platform, false otherwise
+ */
+export function isTrainAllowedAtPlatform(train: TrainInfo, platform: Platform): boolean {
+    if (platform.excluded_stop_ids?.some(excludedStopId => train.stops?.some(stop => stop.stopId === excludedStopId))) {
+        return false;
+    }
+    if (!isRouteAllowed(train.route, platform.routes)) {
+        return false;
+    }
+    return true;
+}
+
+/**
  * Checks if a train is within a specific track block polygon.
  *
  * @param trackBlocks Map of track blocks
@@ -470,12 +549,16 @@ export const trainInBlock = (trackBlocks: TrackBlockMap, train: TrainInfo, block
 export function updateTrackedTrains(
     railNetwork: RailNetwork,
     trackedTrains: TrainInfo[],
-    gtfsTrains: Entity[],
+    gtfsTrains: RealtimeEntity[],
     invisibleTrainIds: string[],
 ): TrainInfo[] {
 
     // Synchronize GTFS train data with our tracked trains
-    syncTrainData(trackedTrains, gtfsTrains);
+    const updatedTrains = syncTrainData(trackedTrains, gtfsTrains, railNetwork.config.processingOptions.mergeOnTripId ?? false, railNetwork.stopAliases);
+
+    if (railNetwork.config.processingOptions.removeMissingTrains) {
+        removeMissingTrains(trackedTrains, gtfsTrains, updatedTrains);
+    }
 
     // Update track block assignments for all trains with valid positions
     if (railNetwork.trackBlocks) {
@@ -490,18 +573,133 @@ export function updateTrackedTrains(
  *
  * @param trackedTrains Array of tracked train information
  * @param gtfsTrains Array of train entities from GTFS real-time feed
+ * @param mergeOnTripId Merge records on the same trip within TRIP_MERGE_MAX_DISTANCE_M when the vehicle ID does not match, and remove existing duplicates
+ * @param stopAliases Realtime stop_id to extra stop_id map from stopAliases.json, if configured
+ * @returns Tracked trains that were matched to a GTFS entity during this sync
  */
-function syncTrainData(trackedTrains: TrainInfo[], gtfsTrains: Entity[]): void {
+function syncTrainData(trackedTrains: TrainInfo[], gtfsTrains: RealtimeEntity[], mergeOnTripId: boolean, stopAliases: Map<string, string> | undefined): Set<TrainInfo> {
+    const updatedTrains = new Set<TrainInfo>();
+
     gtfsTrains.forEach(gtfsTrain => {
-        const trainId = gtfsTrain.vehicle?.vehicle?.id ?? 'UNKNOWN';
-        const existingTrain = trackedTrains.find(t => t.trainId === trainId);
+        const vehicleId = gtfsTrain.vehicle?.vehicle?.id;
+
+        // Without a vehicle ID, matching on 'UNKNOWN' would merge unrelated trains, so skip it when trip merging is on
+        // let existingTrain = (vehicleId !== undefined || !mergeOnTripId)
+        let existingTrain = (vehicleId !== undefined)
+            ? trackedTrains.find(t => t.trainId === (vehicleId ?? 'UNKNOWN'))
+            : undefined;
+
+        if (!existingTrain && mergeOnTripId) {
+            existingTrain = findTrainOnSameTrip(trackedTrains, getGtfsTripId(gtfsTrain), gtfsTrain.vehicle?.position);
+            if (existingTrain && vehicleId !== undefined) {
+                existingTrain.trainId = vehicleId;
+            }
+        }
 
         if (existingTrain) {
-            updateExistingTrainPosition(existingTrain, gtfsTrain);
+            updatedTrains.add(existingTrain);
+            updateExistingTrainPosition(existingTrain, gtfsTrain, stopAliases);
         } else {
-            addNewTrain(trackedTrains, gtfsTrain);
+            addNewTrain(trackedTrains, gtfsTrain, stopAliases);
         }
     });
+
+    if (mergeOnTripId) {
+        mergeDuplicateTripRecords(trackedTrains);
+    }
+
+    return updatedTrains;
+}
+
+/**
+ * Removes tracked trains whose vehicle ID is no longer in the GTFS entities. Sydney changes the vehicle ID when a train
+ * changes route and drops the old entity, so the old record would otherwise linger until stale cleanup.
+ * Trains with no vehicle ID ('UNKNOWN') and trains updated this sync are kept.
+ *
+ * @param trackedTrains Array of tracked train information, updated in place
+ * @param gtfsTrains Array of train entities from GTFS real-time feed
+ * @param updatedTrains Tracked trains that were matched to a GTFS entity during this sync
+ */
+function removeMissingTrains(trackedTrains: TrainInfo[], gtfsTrains: RealtimeEntity[], updatedTrains: Set<TrainInfo>): void {
+    const vehicleIds = new Set(gtfsTrains.map(gtfsTrain => gtfsTrain.vehicle?.vehicle?.id));
+
+    for (let index = trackedTrains.length - 1; index >= 0; index--) {
+        const train = trackedTrains[index];
+        if (!train || train.trainId === 'UNKNOWN' || updatedTrains.has(train) || vehicleIds.has(train.trainId)) continue;
+        trackedTrains.splice(index, 1);
+    }
+}
+
+/**
+ * Finds the most recently updated tracked train on the same trip and close to the given position.
+ * The vehicle ID changes as a train passes signals, so this is needed to keep one record per train.
+ *
+ * @param trackedTrains Array of tracked train information
+ * @param tripId Trip ID of the GTFS train entity
+ * @param position Position of the GTFS train entity
+ * @returns The matching tracked train, or undefined if none matches
+ */
+function findTrainOnSameTrip(trackedTrains: TrainInfo[], tripId: string | undefined, position: { latitude: number; longitude: number } | undefined): TrainInfo | undefined {
+    if (!tripId || !position) return undefined;
+
+    return trackedTrains
+        .filter(t => t.tripId === tripId && calculateDistance(t.position.latitude, t.position.longitude, position.latitude, position.longitude) <= TRIP_MERGE_MAX_DISTANCE_M)
+        .sort((a, b) => b.position.timestamp - a.position.timestamp)[0];
+}
+
+/**
+ * Removes tracked trains that share a trip ID with a newer record within TRIP_MERGE_MAX_DISTANCE_M, so each train is listed once.
+ *
+ * @param trackedTrains Array of tracked train information, updated in place
+ */
+function mergeDuplicateTripRecords(trackedTrains: TrainInfo[]): void {
+    const keptByTrip = new Map<string, TrainInfo[]>();
+
+    for (const train of trackedTrains.slice().sort((a, b) => b.position.timestamp - a.position.timestamp)) {
+        const tripId = train.tripId;
+        if (tripId === undefined) continue;
+
+        const kept = keptByTrip.get(tripId) ?? [];
+        const isDuplicate = kept.some(k => calculateDistance(k.position.latitude, k.position.longitude, train.position.latitude, train.position.longitude) <= TRIP_MERGE_MAX_DISTANCE_M);
+
+        if (isDuplicate) {
+            trackedTrains.splice(trackedTrains.indexOf(train), 1);
+        } else {
+            kept.push(train);
+            keptByTrip.set(tripId, kept);
+        }
+    }
+}
+
+/**
+ * Gets the absolute departure (or arrival) time in epoch seconds for a stop time update.
+ *
+ * @param stu StopTimeUpdate from GTFS realtime
+ * @returns Epoch seconds, or NaN if the update has no realtime time
+ */
+function getStopTimeUpdateTime(stu: StopTimeUpdate): number {
+    if (stu.departure?.time) return Number(stu.departure.time);
+    if (stu.arrival?.time) return Number(stu.arrival.time);
+    return NaN;
+}
+
+/**
+ *
+ * @param stops Array of upcoming stops, updated in place
+ * @param stopAliases Map of realtime stop_id to the stop_id to add alongside it
+ */
+function applyStopAliases(stops: { stopId: string; departureTime: number }[], stopAliases: Map<string, string>): void {
+    for (const stop of stops.slice()) {
+        const aliasId = stopAliases.get(stop.stopId);
+        if (!aliasId || aliasId === stop.stopId) continue;
+
+        const existingStop = stops.find(s => s.stopId === aliasId);
+        if (existingStop) {
+            existingStop.departureTime = stop.departureTime;
+        } else {
+            stops.push({ stopId: aliasId, departureTime: stop.departureTime });
+        }
+    }
 }
 
 /**
@@ -510,15 +708,23 @@ function syncTrainData(trackedTrains: TrainInfo[], gtfsTrains: Entity[]): void {
  *
  * @param stops Current array of upcoming stops
  * @param tripUpdate Array of StopTimeUpdates from GTFS
+ * @param stopId Stop ID of the train's current position (from the vehicle), which may not appear in the trip update
+ * @param vehicleTimestamp Vehicle position timestamp in epoch seconds, used as the departure time for the current stop
+ * @param stopAliases Map of realtime stop_id to the stop_id to add alongside it, if configured
  * @returns Updated array of stops, or undefined if no valid stops remain
  */
-function addNewStopsFromTripUpdate(stops: { stopId: string; departureTime: number }[], tripUpdate: StopTimeUpdate[] | undefined): { stopId: string; departureTime: number }[] | undefined {
+function addNewStopsFromTripUpdate(stops: { stopId: string; departureTime: number }[], tripUpdate: StopTimeUpdate[] | undefined, stopId: string | undefined, vehicleTimestamp: number | undefined, stopAliases: Map<string, string> | undefined): { stopId: string; departureTime: number }[] | undefined {
     if (tripUpdate) {
+        const untimedStopIds = new Set<string>();
+
         for (const stu of tripUpdate) {
-            const stopId = stu.stopId ?? '';
-            const newDepartureTime = stu.departure?.time
-                ? Number(stu.departure.time)
-                : Number(stu.arrival?.time);
+            const stopId = getStopId(stu) ?? '';
+            const newDepartureTime = getStopTimeUpdateTime(stu);
+
+            if (!Number.isFinite(newDepartureTime)) {
+                if (untimedStopIds.size >= UNTIMED_STOP_LIMIT && !untimedStopIds.has(stopId)) continue;
+                untimedStopIds.add(stopId);
+            }
 
             const existingStop = stops.find(s => s.stopId === stopId);
 
@@ -531,11 +737,30 @@ function addNewStopsFromTripUpdate(stops: { stopId: string; departureTime: numbe
             }
         }
 
-        // Remove stops with a departure time that are more than 10 mins in the past while keeping those with unknown departure times (0)
-        const now = Math.ceil(Date.now() / 1000);
-        stops = stops.filter(s => s.departureTime == 0 || s.departureTime >= now - 60 * 10);
+        // Drop untimed stops that are no longer in the current trip update's first few stops
+        stops = stops.filter(s => Number.isFinite(s.departureTime) || untimedStopIds.has(s.stopId));
+    }
 
-        // Sort stops by absolute seconds from now (closest to current time first)
+    // Sydney feeds put the current signal in the vehicle stopId, which is not in the trip update.
+    // Add it (or update it) with the vehicle timestamp so it takes precedence over any trip update time.
+    if (stopId && vehicleTimestamp) {
+        const vehicleStop = stops.find(s => s.stopId === stopId);
+        if (vehicleStop) {
+            vehicleStop.departureTime = vehicleTimestamp;
+        } else {
+            stops.push({ stopId, departureTime: vehicleTimestamp });
+        }
+    }
+
+    const now = Math.ceil(Date.now() / 1000);
+    // Filter out stops that are more than 10 minutes in the past
+    stops = stops.filter(s => !Number.isFinite(s.departureTime) || s.departureTime === 0 || (s.departureTime >= now - 60 * 10));
+
+    if (stopAliases) applyStopAliases(stops, stopAliases);
+
+    // Sort stops by absolute seconds from now (closest to current time first)
+    // Only sort when every stop has a time; otherwise keep trip-update order
+    if (stops.every(s => Number.isFinite(s.departureTime))) {
         stops.sort((a, b) => Math.abs(a.departureTime - now) - Math.abs(b.departureTime - now));
     }
 
@@ -547,13 +772,16 @@ function addNewStopsFromTripUpdate(stops: { stopId: string; departureTime: numbe
  *
  * @param trackedTrain Tracked train to update
  * @param gtfsTrain GTFS train entity with new position data
+ * @param stopAliases Realtime stop_id to extra stop_id map, if configured
  */
-function updateExistingTrainPosition(trackedTrain: TrainInfo, gtfsTrain: Entity): void {
+function updateExistingTrainPosition(trackedTrain: TrainInfo, gtfsTrain: RealtimeEntity, stopAliases: Map<string, string> | undefined): void {
     const newPosition = gtfsTrain.vehicle?.position;
 
-    if ((newPosition?.latitude != trackedTrain.position.latitude ||
-        newPosition?.longitude != trackedTrain.position.longitude) && gtfsTrain.vehicle?.timestamp && trackedTrain.position.timestamp < gtfsTrain.vehicle?.timestamp) {
-        // Position has changed and timestamp is newer
+    if (((newPosition?.latitude != trackedTrain.position.latitude ||
+        newPosition?.longitude != trackedTrain.position.longitude)
+        || gtfsTrain.vehicle?.timestamp && trackedTrain.position.timestamp < gtfsTrain.vehicle?.timestamp) ||
+        (gtfsTrain.vehicle?.stopId && trackedTrain.stops && trackedTrain.stops[0]?.stopId !== gtfsTrain.vehicle.stopId)) {
+        // Position has changed or timestamp is newer or (gtfs vehicle stopID is different from the first stop in the tracked train's stops list... SYD things!)
 
         let newSpeed = newPosition?.speed;
 
@@ -563,8 +791,16 @@ function updateExistingTrainPosition(trackedTrain: TrainInfo, gtfsTrain: Entity)
 
 
         if (newSpeed > 2) { // 2 m/s = ~7 km/h
-            // Only update bearing if speed is reasonable (to avoid erratic bearing changes when stationary)
-            trackedTrain.position.bearing = newPosition?.bearing;
+            if (newPosition?.bearing) {
+                // Only update bearing if speed is reasonable (to avoid erratic bearing changes when stationary)
+                trackedTrain.position.bearing = newPosition?.bearing;
+            } else if (newPosition?.latitude && newPosition?.longitude) {
+                // Calculate bearing from position change
+                const deltaLat = newPosition.latitude - trackedTrain.position.latitude;
+                const deltaLon = newPosition.longitude - trackedTrain.position.longitude;
+                const calculatedBearing = Math.atan2(deltaLon, deltaLat) * (180 / Math.PI);
+                trackedTrain.position.bearing = (calculatedBearing + 360) % 360; // Normalize to 0-359
+            }
         }
 
         if (newSpeed <= 1) { // 1 m/s = ~3.6 km/h (treat as stationary and apply smoothing to position updates to reduce GPS jitter when stopped)
@@ -587,9 +823,9 @@ function updateExistingTrainPosition(trackedTrain: TrainInfo, gtfsTrain: Entity)
         trackedTrain.position.speed = newSpeed;
         trackedTrain.position.timestamp = gtfsTrain.vehicle?.timestamp ?? 0;
 
-        trackedTrain.route = String(gtfsTrain.vehicle?.trip?.route_id ?? gtfsTrain.vehicle?.trip?.routeId ?? 'OUT-OF-SERVICE');
-        trackedTrain.tripId = gtfsTrain.vehicle?.trip?.trip_id;
-        trackedTrain.stops = addNewStopsFromTripUpdate(trackedTrain.stops ?? [], gtfsTrain.tripUpdate?.stopTimeUpdate);
+        trackedTrain.route = String(getRouteId(gtfsTrain.vehicle?.trip) ?? 'OUT-OF-SERVICE');
+        trackedTrain.tripId = getGtfsTripId(gtfsTrain);
+        trackedTrain.stops = addNewStopsFromTripUpdate(trackedTrain.stops ?? [], getTripUpdate(gtfsTrain)?.stopTimeUpdate, getStopId(gtfsTrain.vehicle), Number(gtfsTrain.vehicle?.timestamp) || undefined, stopAliases);
     }
 }
 
@@ -598,8 +834,9 @@ function updateExistingTrainPosition(trackedTrain: TrainInfo, gtfsTrain: Entity)
  *
  * @param trackedTrains Array of tracked train information
  * @param gtfsTrain GTFS train entity to add
+ * @param stopAliases Realtime stop_id to extra stop_id map, if configured
  */
-function addNewTrain(trackedTrains: TrainInfo[], gtfsTrain: Entity): void {
+function addNewTrain(trackedTrains: TrainInfo[], gtfsTrain: RealtimeEntity, stopAliases: Map<string, string> | undefined): void {
     const vehicle = gtfsTrain.vehicle;
     const position = vehicle?.position;
 
@@ -612,14 +849,25 @@ function addNewTrain(trackedTrains: TrainInfo[], gtfsTrain: Entity): void {
             speed: position?.speed, // Can be undefined (e.g. WLG does not provide speed)
             bearing: position?.bearing, // Can be undefined
         },
-        route: String(vehicle?.trip?.route_id ?? vehicle?.trip?.routeId ?? 'OUT-OF-SERVICE'),
+        route: String(getRouteId(vehicle?.trip) ?? 'OUT-OF-SERVICE'),
         currentBlock: undefined,
         previousBlock: undefined,
         currentParentBlock: undefined,
         currentBlockDisplayThreshold: undefined,
-        tripId: vehicle?.trip?.trip_id,
-        stops: addNewStopsFromTripUpdate([], gtfsTrain.tripUpdate?.stopTimeUpdate),
+        tripId: getGtfsTripId(gtfsTrain),
+        stops: addNewStopsFromTripUpdate([], getTripUpdate(gtfsTrain)?.stopTimeUpdate, getStopId(vehicle), Number(vehicle?.timestamp) || undefined, stopAliases),
     });
+}
+
+/**
+ * Gets the trip ID from a GTFS realtime entity, as it appears in the static GTFS feed.
+ * Sydney feeds use camelCase `tripId` on the vehicle's trip, so both casings are checked.
+ *
+ * @param gtfsTrain GTFS train entity
+ * @returns Trip ID, or undefined if the entity has none
+ */
+function getGtfsTripId(gtfsTrain: RealtimeEntity): string | undefined {
+    return getTripId(getTripUpdate(gtfsTrain)?.trip) ?? getTripId(gtfsTrain.vehicle?.trip);
 }
 
 /**
@@ -683,7 +931,7 @@ function assignBlocksToTrains(railNetwork: RailNetwork, trackedTrains: TrainInfo
             train.previousBlock = train.currentBlock;
         } else {
             // Not in current block (or never had one). Search for block.
-            findAndSetTrainBlock(trackBlocks, train, railNetwork.id);
+            findAndSetTrainBlock(trackBlocks, train);
         }
 
         // if (train.position.timestamp > now - displayThreshold && train.position.timestamp < now - train.currentBlockDisplayThreshold!) {
@@ -691,7 +939,7 @@ function assignBlocksToTrains(railNetwork: RailNetwork, trackedTrains: TrainInfo
         // }
     });
 
-    updateAltBlocks(trackBlocks, trackedTrains, invisibleTrainIds, railNetwork.id);
+    updateAltBlocks(trackBlocks, trackedTrains, invisibleTrainIds);
 }
 
 /**
@@ -703,6 +951,10 @@ function assignBlocksToTrains(railNetwork: RailNetwork, trackedTrains: TrainInfo
  * @param blockNumber The specific block to set as current
  * @param displayThreshold Optional threshold overriding default staleness
  */
+export function getPlatformBlockNumbers(trackBlocks: TrackBlockMap): Set<number> {
+    return new Set([...trackBlocks.values()].flatMap(block => block.platforms ?? []).map(platform => platform.blockNumber));
+}
+
 function setTrainBlock(train: TrainInfo, parentBlockNumber: number | undefined, blockNumber: number, displayThreshold: number | undefined): void {
     if (train.previousBlock === undefined) {
         // console.log(`Setting previousBlock for train ${train.trainId} to 0 (prevBlock was ${train.previousBlock} and currentBlock to ${blockNumber})`);
@@ -714,6 +966,17 @@ function setTrainBlock(train: TrainInfo, parentBlockNumber: number | undefined, 
     train.currentBlock = blockNumber;
     train.currentBlockDisplayThreshold = displayThreshold;
     train.currentParentBlock = parentBlockNumber;
+}
+
+/**
+ * Checks whether a platform serves a GTFS stop. Stops listed in excluded_stop_ids never count, even if they are also in stop_ids.
+ *
+ * @param platform Platform to check
+ * @param stopId GTFS stop_id to look for
+ * @returns True if the stop is in the platform's stop_ids and not in its excluded_stop_ids
+ */
+export function platformServesStop(platform: Platform, stopId: string): boolean {
+    return platform.stop_ids?.includes(stopId) === true && platform.excluded_stop_ids?.includes(stopId) !== true;
 }
 
 /**
@@ -733,32 +996,8 @@ function processBlock(block: TrackBlock, trackBlocks: TrackBlockMap, train: Trai
         if (train.stops && train.stops.length > 0) {
             for (const stop of train.stops) {
                 for (const platform of block.platforms) {
-                    if (!isRouteAllowed(train.route, platform.routes)) {
-                        continue; // Skip this platform if the train's route is not allowed
-                    }
-
-                    if (platform.stop_ids?.includes(stop.stopId)) {
-                        setTrainBlock(train, block.blockNumber, platform.blockNumber, block.displayThreshold);
-                        return true;
-                    }
-                }
-            }
-        }
-
-        // 2: Default platforms with matching bearing
-        for (const platform of block.platforms) {
-            if (!isRouteAllowed(train.route, platform.routes)) {
-                continue; // Skip this platform if the train's route is not allowed
-            }
-
-            if (platform.isDefault) {
-                if (platform.bearing) {
-                    if (train.position.bearing) {
-                        // If the platform has a bearing, check if the train's heading is within +/-90 degrees
-                        train.position.bearing = train.position.bearing % 360;
-                        const bearingDiff = Math.abs(platform.bearing - train.position.bearing);
-                        const normalizedBearingDiff = bearingDiff > 180 ? 360 - bearingDiff : bearingDiff;
-                        if (normalizedBearingDiff <= 90) {
+                    if (stop.stopId && platform.stop_ids?.includes(stop.stopId)) {
+                        if (isTrainAllowedAtPlatform(train, platform)) {
                             setTrainBlock(train, block.blockNumber, platform.blockNumber, block.displayThreshold);
                             return true;
                         }
@@ -767,12 +1006,29 @@ function processBlock(block: TrackBlock, trackBlocks: TrackBlockMap, train: Trai
             }
         }
 
+        // 2: Default platforms with matching bearing
+        for (const platform of block.platforms) {
+            if (platform.isDefault) {
+                if (platform.bearing) {
+                    if (train.position.bearing) {
+                        // If the platform has a bearing, check if the train's heading is within +/-90 degrees
+                        train.position.bearing = train.position.bearing % 360;
+                        const bearingDiff = Math.abs(platform.bearing - train.position.bearing);
+                        const normalizedBearingDiff = bearingDiff > 180 ? 360 - bearingDiff : bearingDiff;
+                        if (normalizedBearingDiff <= 90) {
+                            if (isTrainAllowedAtPlatform(train, platform)) {
+                                setTrainBlock(train, block.blockNumber, platform.blockNumber, block.displayThreshold);
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 3: Any default platform for this block
         for (const platform of block.platforms) {
-            if (!isRouteAllowed(train.route, platform.routes)) {
-                continue; // Skip this platform if the train's route is not allowed
-            }
-            if (platform.isDefault && !platform.bearing) {
+            if (platform.isDefault && !platform.bearing && isTrainAllowedAtPlatform(train, platform)) {
                 setTrainBlock(train, block.blockNumber, platform.blockNumber, block.displayThreshold);
                 return true;
             }
@@ -790,9 +1046,8 @@ function processBlock(block: TrackBlock, trackBlocks: TrackBlockMap, train: Trai
  *
  * @param trackBlocks Map of track blocks
  * @param train Train information
- * @param cityID City identifier (for logging)
  */
-export function findAndSetTrainBlock(trackBlocks: TrackBlockMap, train: TrainInfo, cityID: string): void {
+export function findAndSetTrainBlock(trackBlocks: TrackBlockMap, train: TrainInfo): void {
     const referenceBlock = train.currentParentBlock ?? train.currentBlock;
 
     // Check nearby blocks first
@@ -811,28 +1066,6 @@ export function findAndSetTrainBlock(trackBlocks: TrackBlockMap, train: TrainInf
         if (processBlock(block, trackBlocks, train)) return;
     }
 
-    // If train has a route that includes "aus:vic:vic-02" but isn't in any block, log to CSV
-    // if (train.route.includes("aus:vic:vic-02")) {
-        
-    //     const logFilePath = path.resolve(__dirname, 'train_location_log.csv');
-    //     // Add headers if file doesn't exist
-    //     if (!fs.existsSync(logFilePath)) {
-    //         fs.writeFileSync(logFilePath, 'Latitude,Longitude,Message,Stops\n');
-    //     }
-        
-    //     const message = `Train ${train.trainId} on route ${train.route} currentParentBlock: ${train.currentParentBlock} previousBlock: ${train.previousBlock} heading: ${train.position.bearing?.toFixed(2)} speed: ${train.position.speed?.toFixed(2)}`;
-    //     const logEntryLine = `${train.position.latitude},${train.position.longitude},${message},${train.stops?.map(s => s.stopId).join('|') ?? ''}`;
-        
-    //     // Check if this exact entry already exists in the log
-    //     const logContent = fs.readFileSync(logFilePath, 'utf-8');
-    //     const entryExists = logContent.split('\n').some(line => line.trim() === logEntryLine);
-
-    //     if (!entryExists) {
-    //         fs.appendFileSync(logFilePath, logEntryLine + '\n');
-    //         log(cityID, `Logged train location to CSV: ${message}`);
-    //     }
-    // }
-
     // Train is not in any known block
     train.currentBlock = undefined;
     train.previousBlock = undefined;
@@ -845,9 +1078,8 @@ export function findAndSetTrainBlock(trackBlocks: TrackBlockMap, train: TrainInf
  * @param trackBlocks Map of track blocks
  * @param trackedTrains Array of tracked train information
  * @param invisibleTrainIds List of train IDs that should be hidden
- * @param cityID City identifier (for logging)
  */
-function updateAltBlocks(trackBlocks: TrackBlockMap, trackedTrains: TrainInfo[], invisibleTrainIds: string[], cityID: string) {
+function updateAltBlocks(trackBlocks: TrackBlockMap, trackedTrains: TrainInfo[], invisibleTrainIds: string[]) {
 
     // Sort out multiple trains in the same block by sorting and moving to the altBlockNumber if available
     for (const block of trackBlocks.values()) {
@@ -886,6 +1118,17 @@ function updateAltBlocks(trackBlocks: TrackBlockMap, trackedTrains: TrainInfo[],
 }
 
 /**
+ * Resolves a route name to a color ID, supporting exact matches and wildcard patterns (e.g., "NTH_*").
+ * 
+ * @param route The route ID of the train
+ * @param routeToColorId Map of route names/patterns to color IDs
+ * @returns The matched color ID, or undefined if no match is found
+ */
+function getColorIdForRoute(route: string, routeToColorId: Record<string, number>): number | undefined {
+    return findRouteValue(route, routeToColorId);
+}
+
+/**
  * Generates an api output based on the current train block assignments.
  *
  * This function mutates the input LEDRailsAPI object.
@@ -895,7 +1138,7 @@ function updateAltBlocks(trackBlocks: TrackBlockMap, trackedTrains: TrainInfo[],
  * @param invisibleTrainIds List of train IDs that should be hidden
  * @returns The mutated LEDRailsAPI object with updated LED statuses
  */
-export function generateLedMap(api: LEDRailsAPI, trackedTrains: TrainInfo[], invisibleTrainIds: string[], trackBlocks?: TrackBlockMap, worstUpdateTimeMS?: number): LEDRailsAPI {
+export function generateLedMap(api: LEDRailsAPI, trackedTrains: TrainInfo[], invisibleTrainIds: string[], worstUpdateTimeMS?: number): LEDRailsAPI {
     // Reset updates for this output
     api.output.updates = [];
 
@@ -909,9 +1152,9 @@ export function generateLedMap(api: LEDRailsAPI, trackedTrains: TrainInfo[], inv
         .forEach(train => {
             // Only update if both current and previous block are known
             if (train.currentBlock !== undefined && train.previousBlock !== undefined) {
-                const colorId = api.routeToColorId[train.route]; // Get color for this route
+                const colorId = getColorIdForRoute(train.route, api.routeToColorId); // Get color for this route
                 if (colorId != undefined) {
-                    let timeOffset = 0;
+                    let timeOffset: number;
                     // Determine time offset for LED animation
                     if (api.randomizeTimeOffset) {
                         if (train.previousBlock === train.currentBlock) {

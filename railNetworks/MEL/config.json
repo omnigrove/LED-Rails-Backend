@@ -10,17 +10,19 @@
     "protocol": "protobuf"
   },
   "GTFSStaticAPI": {
-    "url": "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/resource/fb152201-859f-4882-9206-b768060b50ad/download/gtfs.zip",
-    "fetchIntervalDays": 7
+    "url": "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/resource/8af7737c-5c9e-4022-aa98-911aa04370a7/download/gtfs.zip",
+    "fetchIntervalDays": 7,
+    "agencyFolders": ["1", "2"]
   },
   "processingOptions": {
     "pairTrains": false,
-    "mapStopsToPlatforms": true,
     "displayThreshold": 300,
+    "timetableDwellTimeSeconds": 30,
     "removeStaleVehiclesHours": 6,
     "cacheGTFS": false,
     "cacheTrackedTrains": true,
-    "cacheIntervalSeconds": 360
+    "cacheIntervalSeconds": 360,
+    "mergeOnTripId": true
   },
   "trainFilter": {
     "trip_ID": {
@@ -32,6 +34,38 @@
   },
   "trackBlocks": {
     "fileName": "trackBlocks.kml"
+  },
+  "routeColors": {
+    "OUT-OF-SERVICE": "#ffffff",
+    "aus:vic:vic-02-CGB:": "#FFBE00",
+    "aus:vic:vic-02-UFD:": "#FFBE00",
+    "aus:vic:vic-02-WIL:": "#F178AF",
+    "aus:vic:vic-02-WER:": "#F178AF",
+    "aus:vic:vic-02-MDD:": "#BE1014",
+    "aus:vic:vic-02-HBE:": "#BE1014",
+    "aus:vic:vic-02-LIL:": "#152C6B",
+    "aus:vic:vic-02-BEG:": "#152C6B",
+    "aus:vic:vic-02-ALM:": "#152C6B",
+    "aus:vic:vic-02-GWY:": "#8b542f",
+    "aus:vic:vic-02-SUY:": "#34ACE1",
+    "aus:vic:vic-02-PKM:": "#34ACE1",
+    "aus:vic:vic-02-CBE:": "#34ACE1",
+    "aus:vic:vic-02-FKN:": "#028430",
+    "aus:vic:vic-02-STY:": "#028430",
+    "aus:vic:vic-02-SHM:": "#F178AF",
+    "aus:vic:vic-01-ABY:": "#8F1A95",
+    "aus:vic:vic-01-ART:": "#8F1A95",
+    "aus:vic:vic-01-BAT:": "#8F1A95",
+    "aus:vic:vic-01-BDE:": "#8F1A95",
+    "aus:vic:vic-01-BGO:": "#8F1A95",
+    "aus:vic:vic-01-ECH:": "#8F1A95",
+    "aus:vic:vic-01-GEL:": "#8F1A95",
+    "aus:vic:vic-01-MBY:": "#8F1A95",
+    "aus:vic:vic-01-SER:": "#8F1A95",
+    "aus:vic:vic-01-SNH:": "#8F1A95",
+    "aus:vic:vic-01-SWL:": "#8F1A95",
+    "aus:vic:vic-01-TRN:": "#8F1A95",
+    "aus:vic:vic-01-WBL:": "#8F1A95"
   },
   "LEDRailsAPI": {
     "APIVersions": [{ "version": "100" }],

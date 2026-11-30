@@ -1,8 +1,8 @@
 import fs from 'fs';
 import path from 'path';
-import { parseGTFSFileSync, parseStopTimesForTripsSync } from './staticGTFS';
+import { parseCSVLine, parseGTFSFileSync, parseStopTimesForTripsSync } from './staticGTFS';
 import { Shapes } from 'gtfs-types';
-import { TrackBlockMap, TrainInfo, findAndSetTrainBlock, trainInBlock } from './trackBlocks';
+import { TrackBlockMap, TrainInfo, findAndSetTrainBlock, getPlatformBlockNumbers, trainInBlock } from './trackBlocks';
 import { calculateDistance } from './trainPairs';
 
 // Simple typed interfaces for the GTFS data we are processing
@@ -19,6 +19,12 @@ export interface GTFSCalendarRecord {
     end_date: string;
 }
 
+export interface GTFSCalendarDateRecord {
+    service_id: string;
+    date: string;
+    exception_type: string;
+}
+
 export interface GTFSTripRecord {
     route_id: string;
     service_id: string;
@@ -30,6 +36,12 @@ export interface GTFSTripRecord {
     wheelchair_accessible: string;
     bikes_allowed: string;
     stop_times?: GTFSStopTimeRecord[]; // Optional property to hold stop times for this trip
+}
+
+export interface GTFSRouteRecord {
+    route_id: string;
+    route_short_name: string;
+    route_long_name: string;
 }
 
 export interface GTFSStopTimeRecord {
@@ -89,50 +101,41 @@ export class staticGTFSQuery {
     }
 
     /**
-     * Finds the next date for a specific day of the week starting from today.
-     * If today is the target day, it returns today.
-     */
-    public getNextDateForDayOfWeek(targetDay: DayOfWeek): string {
-        const targetDate = new Date();
-
-        const dayMapping: Record<DayOfWeek, number> = {
-            'sunday': 0, 'monday': 1, 'tuesday': 2, 'wednesday': 3, 'thursday': 4, 'friday': 5, 'saturday': 6
-        };
-
-        const targetDayNum = dayMapping[targetDay];
-        while (targetDate.getDay() !== targetDayNum) {
-            targetDate.setDate(targetDate.getDate() + 1);
-        }
-
-        const y = targetDate.getFullYear();
-        const m = String(targetDate.getMonth() + 1).padStart(2, '0');
-        const d = String(targetDate.getDate()).padStart(2, '0');
-
-        return `${y}${m}${d}`;
-    }
-
-    /**
      * Gets all service_ids that run on a specific date string (YYYYMMDD format).
      * It checks whether the date falls within start_date/end_date and active on the day of the week.
      */
     public getServicesByDate(targetDateYYYYMMDD: string): Set<string> {
         const calendarFile = path.resolve(this.gtfsFolderPath, 'calendar.txt');
+        const calendarDatesFile = path.resolve(this.gtfsFolderPath, 'calendar_dates.txt');
         const activeServices = new Set<string>();
         const targetDayOfWeek = this.getDayOfWeekFromDateStr(targetDateYYYYMMDD);
 
         const targetDateNum = parseInt(targetDateYYYYMMDD);
 
-        if (!fs.existsSync(calendarFile)) return activeServices;
+        if (fs.existsSync(calendarFile)) {
+            // Add services that run on the requested weekday within their calendar range.
+            const records = parseGTFSFileSync<GTFSCalendarRecord>(calendarFile);
+            for (const record of records) {
+                const startNum = parseInt(record.start_date);
+                const endNum = parseInt(record.end_date);
 
-        // Stream calendar.txt looking for a "1" on the requested day
-        const records = parseGTFSFileSync<GTFSCalendarRecord>(calendarFile);
-        for (const record of records) {
-            const startNum = parseInt(record.start_date);
-            const endNum = parseInt(record.end_date);
+                if (targetDateNum >= startNum && targetDateNum <= endNum && record[targetDayOfWeek] === '1') {
+                    activeServices.add(record.service_id);
+                }
+            }
+        }
 
-            // Check if the target date is within the range, AND runs on that day of week natively
-            if (targetDateNum >= startNum && targetDateNum <= endNum && record[targetDayOfWeek] === '1') {
-                activeServices.add(record.service_id);
+        if (fs.existsSync(calendarDatesFile)) {
+            // Apply GTFS date-specific additions and removals after the weekly calendar.
+            const exceptionRecords = parseGTFSFileSync<GTFSCalendarDateRecord>(calendarDatesFile);
+            for (const record of exceptionRecords) {
+                if (record.date !== targetDateYYYYMMDD) continue;
+
+                if (record.exception_type === '1') {
+                    activeServices.add(record.service_id);
+                } else if (record.exception_type === '2') {
+                    activeServices.delete(record.service_id);
+                }
             }
         }
 
@@ -145,7 +148,6 @@ export class staticGTFSQuery {
     public getTripsByDate(targetDateYYYYMMDD: string): GTFSTripRecord[] {
         // First get the active service IDs for the date
         const activeServices = this.getServicesByDate(targetDateYYYYMMDD);
-
         const tripsFile = path.resolve(this.gtfsFolderPath, 'trips.txt');
         const activeTrips: GTFSTripRecord[] = [];
 
@@ -216,7 +218,7 @@ export class staticGTFSQuery {
     /**
      * Loads and groups all shapes from shapes.txt, sorting the points by sequence.
      */
-    public getAllShapes(): Map<string, GTFSShapeRecord> {
+    public getAllShapes(shapeIds?: ReadonlySet<string>): Map<string, GTFSShapeRecord> {
         const shapesFile = path.resolve(this.gtfsFolderPath, 'shapes.txt');
         const shapesMap = new Map<string, GTFSShapeRecord>();
 
@@ -224,23 +226,38 @@ export class staticGTFSQuery {
             return shapesMap; // Some GTFS feeds don't have shapes.txt
         }
 
-        // console.time('Parsing shapes.txt');
-        const rawRecords = parseGTFSFileSync<Record<string, string>>(shapesFile);
+        const allText = fs.readFileSync(shapesFile, 'utf8');
+        const firstLineEnd = allText.search(/\r?\n/);
+        if (firstLineEnd === -1) return shapesMap;
+        const headers = parseCSVLine(allText.slice(0, firstLineEnd).replace(/^\uFEFF/, ''));
+        const shapeIdIndex = headers.indexOf('shape_id');
+        const latitudeIndex = headers.indexOf('shape_pt_lat');
+        const longitudeIndex = headers.indexOf('shape_pt_lon');
+        const sequenceIndex = headers.indexOf('shape_pt_sequence');
+        const distanceIndex = headers.indexOf('shape_dist_traveled');
 
-        for (const raw of rawRecords) {
-            // Safety guard for empty lines avoiding NaN crashes
-            if (!raw.shape_id || !raw.shape_pt_lat || !raw.shape_pt_lon || !raw.shape_pt_sequence) continue;
+        let lineStart = firstLineEnd + (allText[firstLineEnd] === '\r' ? 2 : 1);
+        while (lineStart < allText.length) {
+            const lineEnd = allText.indexOf('\n', lineStart);
+            const end = lineEnd === -1 ? allText.length : lineEnd;
+            const values = parseCSVLine(allText.slice(lineStart, end).replace(/\r$/, ''));
+            lineStart = lineEnd === -1 ? allText.length : lineEnd + 1;
+
+            const shapeId = values[shapeIdIndex]?.replace(/^"|"$/g, '');
+            const latitude = values[latitudeIndex];
+            const longitude = values[longitudeIndex];
+            const sequence = values[sequenceIndex];
+            if (!shapeId || !latitude || !longitude || !sequence || (shapeIds && !shapeIds.has(shapeId))) continue;
 
             const record: Shapes = {
-                shape_id: raw.shape_id,
-                shape_pt_lat: parseFloat(raw.shape_pt_lat),
-                shape_pt_lon: parseFloat(raw.shape_pt_lon),
-                shape_pt_sequence: parseInt(raw.shape_pt_sequence)
+                shape_id: shapeId,
+                shape_pt_lat: parseFloat(latitude),
+                shape_pt_lon: parseFloat(longitude),
+                shape_pt_sequence: parseInt(sequence)
             };
 
-            if (raw.shape_dist_traveled) {
-                record.shape_dist_traveled = parseFloat(raw.shape_dist_traveled);
-            }
+            const distance = values[distanceIndex];
+            if (distance) record.shape_dist_traveled = parseFloat(distance);
 
             let shape = shapesMap.get(record.shape_id);
             if (!shape) {
@@ -252,14 +269,11 @@ export class staticGTFSQuery {
             }
             shape.points.push(record);
         }
-        // console.timeEnd('Parsing shapes.txt');
 
-        // console.time('Sorting shaped points');
         // Sort points by sequence for each shape
         for (const shape of shapesMap.values()) {
             shape.points.sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
         }
-        // console.timeEnd('Sorting shaped points');
 
         return shapesMap;
     }
@@ -285,6 +299,22 @@ export class staticGTFSQuery {
 
         return stopsMap;
     }
+
+    /**
+     * Loads routes from routes.txt into a Map keyed by route_id.
+     */
+    public getAllRoutes(): Map<string, GTFSRouteRecord> {
+        const routesFile = path.resolve(this.gtfsFolderPath, 'routes.txt');
+        const routesMap = new Map<string, GTFSRouteRecord>();
+
+        if (!fs.existsSync(routesFile)) return routesMap;
+
+        for (const route of parseGTFSFileSync<GTFSRouteRecord>(routesFile)) {
+            routesMap.set(route.route_id, route);
+        }
+
+        return routesMap;
+    }
 }
 
 export interface EstimatedShapePoint extends Shapes {
@@ -294,13 +324,30 @@ export interface EstimatedShapePoint extends Shapes {
 
 export interface BlockSequence {
     id: string;
+    routeId?: string;
     startTimes: number[]; // Seconds from midnight for the first block, used as a reference points for offsets
     color: number[]; // 3x8bit RGB color from the route 
     blocks: { blockNumber: number; offsetSeconds: number; }[];
+    routeShortName?: string;
+    routeLongName?: string;
+    startStation?: string;
+    endStation?: string;
+    stopBlocks?: { blockNumber: number; stopId: string; }[];
 }
+
+export const BEARING_BUCKET_DEGREES = 10;
+
+// The firmware stores block offsets as int16_t seconds.
+export const MAX_BLOCK_OFFSET_SECONDS = 32767;
 
 export class TripSimulator {
     public shapesWithIssues: string[] = [];
+    private mappedShapePoints = new Map<string, (Shapes & { calc_dist: number })[]>();
+    private shapeStopIndices = new Map<string, number[]>();
+    private blockPathCache = new Map<string, { pointIndex: number; blockNumber: number }[]>();
+    private platformBlockNumbers: Set<number> | undefined;
+
+    constructor(public readonly blockBearingCounts = new Map<number, number[]>()) {}
 
     public timeToSeconds(timeStr: string): number {
         const parts = timeStr.split(':').map(Number);
@@ -318,75 +365,110 @@ export class TripSimulator {
         return `${pad(h)}:${pad(m)}:${pad(s)}`;
     }
 
-    public derivePointTimings(trip: GTFSTripRecord, shape: GTFSShapeRecord, stopsMap: Map<string, GTFSStopRecord>): EstimatedShapePoint[] {
-        const DWELL_TIME_SECONDS = 30; // Assume a default dwell time of 30 seconds at each stop
+    public derivePointTimings(
+        trip: GTFSTripRecord,
+        shape: GTFSShapeRecord,
+        stopsMap: Map<string, GTFSStopRecord>,
+        dwellTimeSeconds: number = 30
+    ): EstimatedShapePoint[] {
 
         if (!trip.stop_times || trip.stop_times.length === 0) {
             return [];
         }
 
-        // 1. Calculate progressive valid distance for every point in the shape
-        let currentShapeDist = 0;
-        const mappedPoints = shape.points.map((pt, idx) => {
-            if (idx > 0) {
-                const prev = shape.points[idx - 1]!;
-                currentShapeDist += calculateDistance(prev.shape_pt_lat, prev.shape_pt_lon, pt.shape_pt_lat, pt.shape_pt_lon);
-            }
-            return {
-                ...pt,
-                calc_dist: currentShapeDist
-            };
-        });
+        // 1. Calculate progressive distance once for each unique shape.
+        let mappedPoints = this.mappedShapePoints.get(shape.shape_id);
+        if (!mappedPoints) {
+            let currentShapeDist = 0;
+            mappedPoints = shape.points.map((pt, idx) => {
+                if (idx > 0) {
+                    const prev = shape.points[idx - 1]!;
+                    currentShapeDist += calculateDistance(prev.shape_pt_lat, prev.shape_pt_lon, pt.shape_pt_lat, pt.shape_pt_lon);
+                }
+                return {
+                    ...pt,
+                    calc_dist: currentShapeDist
+                };
+            });
+            this.mappedShapePoints.set(shape.shape_id, mappedPoints);
+        }
 
         // 2. Find closest point in shape for each stop
-        let prevPointIndex = 0;
-        const stops = trip.stop_times.map(st => {
-            const arr = this.timeToSeconds(st.arrival_time);
-            let dep = this.timeToSeconds(st.departure_time);
+        const stopPattern = trip.stop_times.map(stopTime => stopTime.stop_id).join('|');
+        const stopIndexCacheKey = `${shape.shape_id}:${stopPattern}`;
+        let stopPointIndices = this.shapeStopIndices.get(stopIndexCacheKey);
+        if (!stopPointIndices) {
+            let prevPointIndex = 0;
+            stopPointIndices = trip.stop_times.map(st => {
+                const stopRecord = stopsMap.get(st.stop_id);
+                let closestDistToPoint = Infinity;
+                let closestIndex = prevPointIndex;
+                const targetShapeDistance = Number.parseFloat(st.shape_dist_traveled);
 
-            // If the arrival and departure time is the same, change the departure time to be +DWELL_TIME_SECONDS.
-            if (arr === dep) {
-                dep += DWELL_TIME_SECONDS;
-            }
+                if (Number.isFinite(targetShapeDistance)) {
+                    for (let idx = prevPointIndex; idx < mappedPoints.length; idx++) {
+                        const point = mappedPoints[idx]!;
+                        if (point.shape_dist_traveled === undefined) continue;
 
-            const stopRecord = stopsMap.get(st.stop_id);
-            let closestDistToPoint = Infinity;
-            let closestIndex = prevPointIndex;
-
-            if (stopRecord) {
-                const sLat = parseFloat(stopRecord.stop_lat);
-                const sLon = parseFloat(stopRecord.stop_lon);
-
-                // Start from the previously mapped point to ensure forward-moving sequence across stops
-                for (let idx = prevPointIndex; idx < mappedPoints.length; idx++) {
-                    const pt = mappedPoints[idx]!;
-                    const d = calculateDistance(sLat, sLon, pt.shape_pt_lat, pt.shape_pt_lon);
-                    if (d < closestDistToPoint) {
-                        closestDistToPoint = d;
-                        closestIndex = idx;
+                        const distanceDifference = Math.abs(point.shape_dist_traveled - targetShapeDistance);
+                        if (distanceDifference < closestDistToPoint) {
+                            closestDistToPoint = distanceDifference;
+                            closestIndex = idx;
+                        }
                     }
                 }
+
+                if (closestIndex === prevPointIndex && closestDistToPoint === Infinity && stopRecord) {
+                    const sLat = parseFloat(stopRecord.stop_lat);
+                    const sLon = parseFloat(stopRecord.stop_lon);
+
+                    for (let idx = prevPointIndex; idx < mappedPoints.length; idx++) {
+                        const pt = mappedPoints[idx]!;
+                        const d = calculateDistance(sLat, sLon, pt.shape_pt_lat, pt.shape_pt_lon);
+                        if (d < closestDistToPoint) {
+                            closestDistToPoint = d;
+                            closestIndex = idx;
+                        }
+                    }
+                }
+
+                prevPointIndex = closestIndex;
+                return closestIndex;
+            });
+            this.shapeStopIndices.set(stopIndexCacheKey, stopPointIndices);
+        }
+
+        const stops = trip.stop_times.map((st, stopIndex) => {
+            const arr = this.timeToSeconds(st.arrival_time);
+            let dep = this.timeToSeconds(st.departure_time);
+            const hasZeroDwell = arr === dep;
+
+            // If arrival and departure match, treat the GTFS time as the midpoint of the dwell.
+            if (hasZeroDwell) {
+                const halfDwellTime = dwellTimeSeconds / 2;
+                dep += halfDwellTime;
             }
 
-            prevPointIndex = closestIndex;
             return {
                 ...st,
-                arrSecs: arr,
+                arrSecs: hasZeroDwell ? arr - (dwellTimeSeconds / 2) : arr,
                 depSecs: dep,
-                pointIndex: closestIndex,
-                dist: mappedPoints[closestIndex]!.calc_dist
+                pointIndex: stopPointIndices![stopIndex]!,
+                dist: mappedPoints[stopPointIndices![stopIndex]!]!.calc_dist
             };
         });
 
         const estimatedPoints: EstimatedShapePoint[] = [];
+        const firstStop = stops[0]!;
+        const lastStop = stops[stops.length - 1]!;
 
-        for (let i = 0; i < mappedPoints.length; i++) {
+        // Do not map shape geometry beyond the final scheduled stop. Some shapes continue
+        // around a loop after a trip terminates, but that geometry is not part of the trip.
+        for (let i = 0; i <= lastStop.pointIndex; i++) {
             const point = mappedPoints[i]!;
             const pDist = point.calc_dist || 0;
 
             let estSecs = 0;
-            const firstStop = stops[0]!;
-            const lastStop = stops[stops.length - 1]!;
 
             if (i <= firstStop.pointIndex) {
                 estSecs = firstStop.arrSecs;
@@ -414,8 +496,8 @@ export class TripSimulator {
                 }
             }
 
-            // For the last point in the shape, output two points if it corresponds to the last stop
-            if (i === mappedPoints.length - 1 && i >= lastStop.pointIndex) {
+            // Output both arrival and departure points at the final scheduled stop.
+            if (i === lastStop.pointIndex) {
                 estimatedPoints.push({
                     ...point,
                     estimated_time_seconds: Math.round(lastStop.arrSecs),
@@ -433,19 +515,83 @@ export class TripSimulator {
         return estimatedPoints;
     }
 
+    private pointBearing(points: EstimatedShapePoint[], index: number): number | undefined {
+        const point = points[index];
+        const nextPoint = points[index + 1];
+        if (!point || !nextPoint) return undefined;
+        // Approximate bearing (no latitude scaling)
+        const dy = nextPoint.shape_pt_lon - point.shape_pt_lon;
+        const dx = nextPoint.shape_pt_lat - point.shape_pt_lat;
+        const bearing = (Math.atan2(dy, dx) * 180) / Math.PI;
+        return bearing < 0 ? bearing + 360 : bearing;
+    }
+
+    // Adds one count per shape point to the direction bucket for each platform block the trip passes through
+    private countBlockBearings(trackBlocks: TrackBlockMap, points: EstimatedShapePoint[], blockPath: { pointIndex: number; blockNumber: number }[]): void {
+        this.platformBlockNumbers ??= getPlatformBlockNumbers(trackBlocks);
+        for (let entry = 0; entry < blockPath.length; entry++) {
+            const { pointIndex, blockNumber } = blockPath[entry]!;
+            if (!this.platformBlockNumbers.has(blockNumber)) continue;
+            const endIndex = blockPath[entry + 1]?.pointIndex ?? points.length;
+            for (let i = pointIndex; i < endIndex; i++) {
+                const bearing = this.pointBearing(points, i);
+                if (bearing === undefined) continue;
+                let counts = this.blockBearingCounts.get(blockNumber);
+                if (!counts) {
+                    counts = new Array<number>(360 / BEARING_BUCKET_DEGREES).fill(0);
+                    this.blockBearingCounts.set(blockNumber, counts);
+                }
+                counts[Math.floor(bearing / BEARING_BUCKET_DEGREES) % counts.length]! += 1;
+            }
+        }
+    }
+
+    // Mirrors the live stop pruning in trackBlocks so a stop the train has already passed (e.g. the first visit to a city loop platform) cannot match on the return leg.
+    private getUpcomingStops(stops: { stopId: string; departureTime: number }[], nowSeconds: number): { stopId: string; departureTime: number }[] {
+        const DISPLAY_THRESHOLD = 60 * 10; // Past and future threshold for displaying stops
+        const upcomingStops = stops
+            .filter(s => s.departureTime >= nowSeconds - DISPLAY_THRESHOLD && s.departureTime <= nowSeconds + DISPLAY_THRESHOLD)
+            .sort((a, b) => Math.abs(a.departureTime - nowSeconds) - Math.abs(b.departureTime - nowSeconds));
+
+        if (upcomingStops.length >= 4) return upcomingStops;
+
+        // If there are fewer than 2 upcoming stops, include the closest stops to ensure at least 2 are returned
+        return stops
+            .slice()
+            .sort((a, b) => Math.abs(a.departureTime - nowSeconds) - Math.abs(b.departureTime - nowSeconds))
+            .slice(0, 4);
+    }
+
     public mapPointsToBlocks(
         trip: GTFSTripRecord,
         points: EstimatedShapePoint[],
         trackBlocks: TrackBlockMap,
-        cityID: string,
         color: number[]
     ): BlockSequence {
-        const END_EXTRA_DWELL_SECONDS = 120 - 30; // Additional time to add at the end of the route
-        const START_EXTRA_DWELL_SECONDS = 120; // Time to add at the start of the route to ensure it appears on the display before moving
+        const END_EXTRA_DWELL_SECONDS = 240; // Additional time to add at the end of the route
+        const START_EXTRA_DWELL_SECONDS = 240; // Time to add at the start of the route to ensure it appears on the display before moving
 
         const blocks: { blockNumber: number; offsetSeconds: number; }[] = [];
+        const blockPath: { pointIndex: number; blockNumber: number }[] = [];
+        const blockPathKey = `${trip.route_id}:${points[0]?.shape_id ?? trip.trip_id}:${trip.stop_times?.map(stop => stop.stop_id).join('|') ?? ''}`;
         let lastBlockNumber: number | undefined = undefined;
         let startTime = 0;
+
+        const cachedBlockPath = this.blockPathCache.get(blockPathKey);
+        if (cachedBlockPath) {
+            startTime = points[0]?.estimated_time_seconds ?? 0;
+            for (const pathPoint of cachedBlockPath) {
+                const point = points[pathPoint.pointIndex];
+                if (point) {
+                    blocks.push({
+                        blockNumber: pathPoint.blockNumber,
+                        offsetSeconds: point.estimated_time_seconds - startTime
+                    });
+                }
+            }
+
+            lastBlockNumber = blocks[blocks.length - 1]?.blockNumber;
+        }
 
         const stops = trip.stop_times ? trip.stop_times.map(st => ({
             stopId: st.stop_id,
@@ -463,29 +609,21 @@ export class TripSimulator {
                 speed: undefined
             },
             currentBlock: undefined,
+            currentParentBlock: undefined,
             previousBlock: undefined,
             currentBlockDisplayThreshold: undefined,
-            stops: stops,
+            stops: [],
             tripId: trip.trip_id
         };
 
-        for (let i = 0; i < points.length; i++) {
+        if (!cachedBlockPath) for (let i = 0; i < points.length; i++) {
             const point = points[i]!;
 
             if (i === 0) {
                 startTime = point.estimated_time_seconds;
             }
 
-            // Calculate bearing to the next point
-            const nextPoint = points[i + 1];
-            let bearing: number | undefined = undefined;
-            if (nextPoint) {
-                // Approximate bearing
-                const dy = nextPoint.shape_pt_lon - point.shape_pt_lon;
-                const dx = nextPoint.shape_pt_lat - point.shape_pt_lat;
-                bearing = (Math.atan2(dy, dx) * 180) / Math.PI;
-                if (bearing < 0) bearing += 360;
-            }
+            const bearing = this.pointBearing(points, i);
 
             train.position.latitude = point.shape_pt_lat;
             train.position.longitude = point.shape_pt_lon;
@@ -495,7 +633,8 @@ export class TripSimulator {
             if (train.currentBlock && trainInBlock(trackBlocks, train, train.currentBlock)) {
                 continue; // Skip if still in the same block
             } else {
-                findAndSetTrainBlock(trackBlocks, train, cityID);
+                train.stops = this.getUpcomingStops(stops, point.estimated_time_seconds);
+                findAndSetTrainBlock(trackBlocks, train);
             }
 
             if (train.currentBlock !== lastBlockNumber) {
@@ -510,22 +649,42 @@ export class TripSimulator {
                     blockNumber: train.currentBlock,
                     offsetSeconds: point.estimated_time_seconds - startTime
                 });
+                blockPath.push({ pointIndex: i, blockNumber: train.currentBlock });
                 lastBlockNumber = train.currentBlock;
             }
         }
 
+        if (!cachedBlockPath) {
+            this.blockPathCache.set(blockPathKey, blockPath);
+        }
+
+        this.countBlockBearings(trackBlocks, points, cachedBlockPath ?? blockPath);
+
         // Append a distinct exit block to signify the train completing the route
         if (points.length > 0 && lastBlockNumber !== 0) {
-            const lastPoint = points[points.length - 1]!;
+            const routeEndTime = Math.max(...points.map(point => point.estimated_time_seconds));
             blocks.push({
                 blockNumber: 0,
-                offsetSeconds: lastPoint.estimated_time_seconds - startTime + END_EXTRA_DWELL_SECONDS
+                offsetSeconds: routeEndTime - startTime + END_EXTRA_DWELL_SECONDS
             });
         }
 
-        // Pull the first block back by START_EXTRA_DWELL_SECONDS to ensure the train appears on the display before it starts moving
+        // Move the timetable base earlier and preserve the original absolute time for every later block transition.
         if (blocks.length > 0) {
-            blocks[0]!.offsetSeconds = Math.max(0, blocks[0]!.offsetSeconds - START_EXTRA_DWELL_SECONDS);
+            startTime -= START_EXTRA_DWELL_SECONDS;
+            for (let index = 1; index < blocks.length; index++) {
+                blocks[index]!.offsetSeconds += START_EXTRA_DWELL_SECONDS;
+            }
+        }
+
+        // Trips that start off-network can have their first LED block far after startTime. Re-base to that block so
+        // offsets fit in int16_t. Shifting startTime and every offset by the same amount keeps all absolute times unchanged.
+        if (blocks.length > 0 && blocks.some(block => block.offsetSeconds > MAX_BLOCK_OFFSET_SECONDS)) {
+            const rebaseSeconds = blocks[0]!.offsetSeconds;
+            startTime += rebaseSeconds;
+            for (const block of blocks) {
+                block.offsetSeconds -= rebaseSeconds;
+            }
         }
 
         return {
@@ -543,6 +702,8 @@ export class TripSimulator {
     //  * meaning the shape went on a spur and came back. Removes the spur points.
     //  */
     public removeShapeAppendages(points: Shapes[]): Shapes[] {
+        const maxShapeDistance = Math.max(...points.map(point => point.shape_dist_traveled ?? 0));
+        const shapeDistanceUnit = maxShapeDistance > 1000 ? 1 : 0.001;
 
         // Remove simple appendages that go from A to B and back to A (using exact matches)
         const result: Shapes[] = [];
@@ -550,7 +711,7 @@ export class TripSimulator {
 
         let resultIndex = 0;
         for (let i = 0; i < points.length; i++) {
-            let pt = { ...points[i]! }; // Clone the point so we can update it safely
+            const pt = { ...points[i]! }; // Clone the point so we can update it safely
             const key = `${pt.shape_pt_lat},${pt.shape_pt_lon}`;
 
             if (seenPoints.has(key)) {
@@ -581,7 +742,7 @@ export class TripSimulator {
                     if (pt.shape_dist_traveled !== undefined && prev.shape_dist_traveled !== undefined) {
                         const distMeters = calculateDistance(prev.shape_pt_lat, prev.shape_pt_lon, pt.shape_pt_lat, pt.shape_pt_lon);
 
-                        pt.shape_dist_traveled = prev.shape_dist_traveled + distMeters;
+                        pt.shape_dist_traveled = prev.shape_dist_traveled + (distMeters * shapeDistanceUnit);
                     }
                 } else if (resultIndex === 0) {
                     // Ensure the first point retains its base distance if possible
@@ -601,25 +762,46 @@ export class TripSimulator {
     public reduceShapes(shapes: Map<string, GTFSShapeRecord>): Map<string, GTFSShapeRecord> {
         const reducedShapes = new Map<string, GTFSShapeRecord>();
 
-        const MIN_DISTANCE_BETWEEN_POINTS = 100; // Minimum distance in meters between points to keep them
+        const MIN_DISTANCE_BETWEEN_POINTS = 100;
+        const MAX_DISTANCE_BETWEEN_POINTS = 200;
 
         for (const [shapeId, shape] of shapes.entries()) {
             const reducedPoints: Shapes[] = [];
             let lastPt: Shapes | null = null;
             for (const pt of shape.points) {
-                if (lastPt) {
-                    const dist = calculateDistance(lastPt.shape_pt_lat, lastPt.shape_pt_lon, pt.shape_pt_lat, pt.shape_pt_lon);
-                    if (dist >= MIN_DISTANCE_BETWEEN_POINTS) {
-                        reducedPoints.push(pt);
-                        lastPt = pt;
-                    } else {
-                        // If points are too close, we skip this point but keep the lastPt as reference for the next one
-                        continue;
-                    }
-                } else {
+                if (!lastPt) {
                     reducedPoints.push(pt);
                     lastPt = pt;
+                    continue;
                 }
+
+                const dist = calculateDistance(lastPt.shape_pt_lat, lastPt.shape_pt_lon, pt.shape_pt_lat, pt.shape_pt_lon);
+                if (dist < MIN_DISTANCE_BETWEEN_POINTS) {
+                    continue;
+                }
+
+                if (dist > MAX_DISTANCE_BETWEEN_POINTS) {
+                    const segmentCount = Math.ceil(dist / MAX_DISTANCE_BETWEEN_POINTS);
+                    for (let segment = 1; segment < segmentCount; segment++) {
+                        const fraction = segment / segmentCount;
+                        const interpolatedPoint: Shapes = {
+                            shape_id: pt.shape_id,
+                            shape_pt_lat: lastPt.shape_pt_lat + (pt.shape_pt_lat - lastPt.shape_pt_lat) * fraction,
+                            shape_pt_lon: lastPt.shape_pt_lon + (pt.shape_pt_lon - lastPt.shape_pt_lon) * fraction,
+                            shape_pt_sequence: lastPt.shape_pt_sequence + (pt.shape_pt_sequence - lastPt.shape_pt_sequence) * fraction
+                        };
+
+                        if (lastPt.shape_dist_traveled !== undefined && pt.shape_dist_traveled !== undefined) {
+                            interpolatedPoint.shape_dist_traveled = lastPt.shape_dist_traveled +
+                                (pt.shape_dist_traveled - lastPt.shape_dist_traveled) * fraction;
+                        }
+
+                        reducedPoints.push(interpolatedPoint);
+                    }
+                }
+
+                reducedPoints.push(pt);
+                lastPt = pt;
             }
 
             reducedShapes.set(shapeId, {
@@ -643,8 +825,7 @@ export function generateIssueShapesMap(
     const shapeLayers: string[] = [];
     const overlays: string[] = [];
 
-    for (let idx = 0; idx < shapesWithIssues.length; idx++) {
-        const shapeId = shapesWithIssues[idx];
+    for (const [idx, shapeId] of shapesWithIssues.entries()) {
         const shape = allShapes.get(shapeId);
         if (!shape) continue;
 

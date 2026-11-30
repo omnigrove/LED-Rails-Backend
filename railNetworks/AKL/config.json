@@ -5,6 +5,10 @@
     "fetchIntervalSeconds": 20,
     "format": "GTFSRealtime"
   },
+  "GTFSStaticAPI": {
+    "url": "https://gtfs.at.govt.nz/gtfs.zip",
+    "fetchIntervalDays": 7
+  },
   "trainFilter": {
     "entityID": {
       "start": "59000",
@@ -16,11 +20,22 @@
     "cacheGTFS": true,
     "cacheTrackedTrains": true,
     "cacheIntervalSeconds": 360,
+    "timetableDwellTimeSeconds": 60,
     "displayThreshold": 900,
     "removeStaleVehiclesHours": 8760
   },
   "trackBlocks": {
     "fileName": "trackBlocks.kml"
+  },
+  "routeColors": {
+    "OUT-OF-SERVICE": "#df00df",
+    "WEST-201": "#95c840",
+    "EAST-201": "#fdb918",
+    "ONE-201": "#00adef",
+    "STH-201": "#ed302a",
+    "E-W-201": "#95c840",
+    "O-W-201": "#00adef",
+    "S-C-201": "#ed302a"
   },
   "LEDRailsAPI": {
     "APIVersions": [
@@ -38,7 +53,10 @@
       "WEST-201": [0, 255, 0],
       "EAST-201": [255, 128, 0],
       "ONE-201": [0, 255, 255],
-      "STH-201": [255, 0, 0]
+      "STH-201": [255, 0, 0],
+      "E-W-201": [0, 255, 0],
+      "O-W-201": [0, 255, 255],
+      "S-C-201": [255, 0, 0]
     }
   }
 }

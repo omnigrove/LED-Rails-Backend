@@ -124,6 +124,12 @@
             opacity: 0.6;
             color: #666;
         }
+
+        .leaflet-popup-content {
+            width: auto !important;
+            max-width: 800px !important;
+            white-space: nowrap;
+        }
     </style>
 </head>
 
@@ -198,54 +204,21 @@
         const activeIcon = L.divIcon({ className: 'vehicle-marker' });
         const staleIcon = L.divIcon({ className: 'vehicle-marker stale' });
         let vehicleMarkers = new Map();
+        let expandedVehicles = new Set();
 
         // --- Route color mapping ---
-        const ROUTE_COLORS = {
-            // Wellington
-            '2': '#d3d110',   // Kapiti Line
-            '3': '#f28399',   // Melling Line
-            '4': '#fdc909',   // Wairarapa Line
-            '5': '#f4892f',   // Hutt Valley Line
-            '6': '#42c3dc',   // Johnsonville Line
-
-            // Auckland
-            'WEST-201': '#95c840',   // Western
-            'EAST-201': '#fdb918',   // Eastern
-            'ONE-201': '#00adef',   // Onehunga
-            'STH-201': '#ed302a',   // Southern
-
-            // Melbourne
-            'aus:vic:vic-02-CGB:': '#FFBE00',   // Craigieburn
-            'aus:vic:vic-02-UFD:': '#FFBE00',   // Upfield
-            'aus:vic:vic-02-WIL:': '#F178AF',   // Williamstown
-            'aus:vic:vic-02-WER:': '#F178AF',   // Werribee
-            'aus:vic:vic-02-MDD:': '#BE1014',   // Mernda
-            'aus:vic:vic-02-HBE:': '#BE1014',   // Hurstbridge
-            'aus:vic:vic-02-LIL:': '#152C6B',   // Lilydale
-            'aus:vic:vic-02-BEG:': '#152C6B',   // Belgrave
-            'aus:vic:vic-02-ALM:': '#152C6B',   // Alamein
-            'aus:vic:vic-02-GWY:': '#8b542f',   // Glen Waverley
-            'aus:vic:vic-02-SUY:': '#34ACE1',   // Sunbury
-            'aus:vic:vic-02-PKM:': '#34ACE1',   // Pakenham
-            'aus:vic:vic-02-CBE:': '#34ACE1',   // Cranbourne
-            'aus:vic:vic-02-FKN:': '#028430',   // Frankston
-            'aus:vic:vic-02-STY:': '#028430',   // Stony Point
-            'aus:vic:vic-02-SHM:': '#F178AF',   // Sandringham
-            'aus:vic:vic-01-ABY:': '#8F1A95',
-            'aus:vic:vic-01-ART:': '#8F1A95',
-            'aus:vic:vic-01-BAT:': '#8F1A95',
-            'aus:vic:vic-01-BDE:': '#8F1A95',
-            'aus:vic:vic-01-BGO:': '#8F1A95',
-            'aus:vic:vic-01-ECH:': '#8F1A95',
-            'aus:vic:vic-01-GEL:': '#8F1A95',
-            'aus:vic:vic-01-MBY:': '#8F1A95',
-            'aus:vic:vic-01-SER:': '#8F1A95',
-            'aus:vic:vic-01-SNH:': '#8F1A95',
-            'aus:vic:vic-01-SWL:': '#8F1A95',
-            'aus:vic:vic-01-TRN:': '#8F1A95',
-            'aus:vic:vic-01-WBL:': '#8F1A95'
-        };
+        let ROUTE_COLORS = {};
+        const ROUTE_COLORS_ENDPOINT = window.location.pathname.replace(/\/api\/map/, '/api/routeColors');
+        async function loadRouteColors() {
+            try {
+                const response = await fetch(ROUTE_COLORS_ENDPOINT);
+                ROUTE_COLORS = await response.json();
+            } catch (error) {
+                console.error('Error fetching route colours:', error);
+            }
+        }
         const DEFAULT_ARROW_COLOR = '#ff00ff';
+        // const DEFAULT_ARROW_COLOR = '#ffffff';
         let vehicleLabels = new Map(); // Map label (lowercase) to vehicleId
 
         // --- Search UI ---
@@ -303,9 +276,20 @@
         });
 
         function createArrowIcon(bearing, isStale, color) {
-            // bearing: degrees, 0 = north
-            const rotation = bearing ? `rotate(${bearing}deg)` : '';
             const arrowColor = isStale ? '#808080' : (color || DEFAULT_ARROW_COLOR);
+
+            // If no bearing is provided, show a circle instead of an arrow
+            if (bearing === undefined || bearing === null) {
+                return L.divIcon({
+                    className: '',
+                    iconSize: [14, 14],
+                    iconAnchor: [7, 7],
+                    html: `<div style="width: 100%; height: 100%; background-color: ${arrowColor}; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.8); box-sizing: border-box;"></div>`
+                });
+            }
+
+            // bearing: degrees, 0 = north
+            const rotation = `rotate(${bearing}deg)`;
             return L.divIcon({
                 className: `vehicle-arrow${isStale ? ' stale' : ''}`,
                 iconSize: [18, 18],
@@ -318,24 +302,25 @@
         function getVehiclePopupContent(vehicleInfo, vehicleId, trip, direction, latitude, longitude, position, vehicleData, entity) {
             const stopIds = entity.tripUpdate?.stopTimeUpdate?.map(stu => stu.stopId) || [];
             const stops = stopsMap ? stopIds.map(id => stopsMap[id]) : [];
-            // ${latitude !== undefined && longitude !== undefined ? `${latitude.toFixed(5)}, ${longitude.toFixed(5)}<br>` : ''}
             return `
                 ${vehicleInfo?.label ? `<b>${vehicleInfo.label.toUpperCase()}</b><br>` : ''}
                 ${vehicleInfo?.label ? `<b>ID:</b> ${vehicleId}<br>` : `<b>${vehicleId}</b><br>`}
                 ${vehicleData?.timestamp ? `<b>Updated:</b> <span class="live-relative-time" data-timestamp="${vehicleData.timestamp * 1000}">${getRelativeTime(vehicleData.timestamp * 1000)}</span><br>` : ''}
+                ${vehicleData?.stopId ? `<b>Stop/Block:</b> ${vehicleData.stopId}<br>` : ''}
                 ${trip?.route_id ? `<b>Route:</b> ${trip.route_id + (direction || '')}<br>` : ''}
                 ${trip?.routeId ? `<b>Route:</b> ${trip.routeId}<br>` : ''}
                 ${trip?.trip_id ? `<b>Trip:</b> ${trip.trip_id}<br>` : ''}
                 ${trip?.tripId ? `<b>Trip:</b> ${trip.tripId}<br>` : ''}
-                ${position?.bearing !== undefined ? `<b>Heading:</b> ${Number(position.bearing).toFixed(0)}°<br>` : ''}
+                ${position?.bearing !== undefined ? `<b>Bearing:</b> ${Number(position.bearing).toFixed(0)}°<br>` : ''}
                 ${position?.speed !== undefined ? `<b>Speed:</b> ${(position.speed * 3.6).toFixed(0)}km/h<br>` : ''}
                 ${position?.odometer !== undefined ? `<b>Odometer:</b> ${Number((position.odometer / 1000).toFixed(0)).toLocaleString('en-NZ')} km<br>` : ''}
                 ${(() => {
                     if (stopIds.length === 0) return '';
                     const stopList = stops.map((s, i) => {
                         if (!s) return `(${stopIds[i]})<br>`;
-                        const stopName = s.stop_name.replace(/ Station$/, '');
-                        const platform = s.platform_code ? s.platform_code : '';
+                        const stopName = s.stop_name.replace(/station|platform/gi, '').replace(/,/g, '').replace(/\s+/g, ' ').trim();
+                        // If stopName ends with a number, do not append platform_code
+                        const platform = (s.platform_code && !/\d+$/.test(stopName)) ? ' ' + s.platform_code : '';
                         const arrivalTs = entity.tripUpdate?.stopTimeUpdate?.[i]?.arrival?.time;
                         const departureTs = entity.tripUpdate?.stopTimeUpdate?.[i]?.departure?.time;
 
@@ -354,9 +339,54 @@
                         //if (!platform) {
                         //    console.warn(`No platform code given for: ${s.stop_name} (${vehicleId})`);
                         //}
-                        return `<i>- ${stopName} ${platform} (${stopIds[i]}) ${timeString}</i><br>`;
-                    }).join('');
-                    return `<b>Stops:</b><br>${stopList}`;
+                        return `<i>- ${stopName}${platform} (${stopIds[i]}) ${timeString}</i><br>`;
+                    });
+
+                    const DEFAULT_MAX_STOPS = 5;
+                    const now = Math.floor(Date.now() / 1000);
+                    let firstUpcomingIndex = stopIds.length;
+
+                    for (let i = 0; i < stopIds.length; i++) {
+                        const arrivalTs = entity.tripUpdate?.stopTimeUpdate?.[i]?.arrival?.time;
+                        const departureTs = entity.tripUpdate?.stopTimeUpdate?.[i]?.departure?.time;
+                        const ts = departureTs || arrivalTs;
+                        // use a 60 second buffer for past stops
+                        if (ts && ts >= now - 60) {
+                            firstUpcomingIndex = i;
+                            break;
+                        }
+                    }
+                    // If no upcoming stops are found, default to showing the very last stops
+                    if (firstUpcomingIndex === stopIds.length) {
+                        firstUpcomingIndex = Math.max(0, stopList.length - DEFAULT_MAX_STOPS);
+                    }
+
+                    if (stopList.length <= DEFAULT_MAX_STOPS) {
+                        return `<b>Stops:</b><br>${stopList.join('')}`;
+                    } else {
+                        const endIndex = firstUpcomingIndex + DEFAULT_MAX_STOPS;
+                        const visibleStops = stopList.slice(firstUpcomingIndex, endIndex).join('');
+                        const hiddenStopsBefore = stopList.slice(0, firstUpcomingIndex).join('');
+                        const hiddenStopsAfter = stopList.slice(endIndex).join('');
+
+                        const hiddenCount = stopList.length - stopList.slice(firstUpcomingIndex, endIndex).length;
+
+                        if (hiddenCount === 0) {
+                            return `<b>Stops:</b><br>${stopList.join('')}`;
+                        }
+
+                        const isExpanded = expandedVehicles.has(vehicleId);
+                        const displayStyle = isExpanded ? 'block' : 'none';
+                        const buttonText = isExpanded ? 'Show less' : `Show ${hiddenCount} hidden stops`;
+
+                        return `<b>Stops:</b><br>
+                            <div class="stops-list-container">
+                                <div style="display: ${displayStyle};" class="hidden-stops">${hiddenStopsBefore}</div>
+                                <div>${visibleStops}</div>
+                                <div style="display: ${displayStyle};" class="hidden-stops">${hiddenStopsAfter}</div>
+                                <button data-vehicle-id="${vehicleId}" onclick="const hiddenDivs = this.parentElement.querySelectorAll('.hidden-stops'); const isHidden = hiddenDivs[0].style.display === 'none'; hiddenDivs.forEach(d => d.style.display = isHidden ? 'block' : 'none'); this.innerText = isHidden ? 'Show less' : 'Show ${hiddenCount} hidden stops'; if (isHidden) { expandedVehicles.add(this.dataset.vehicleId); } else { expandedVehicles.delete(this.dataset.vehicleId); }" style="margin-top: 4px; font-size: 0.9em; padding: 2px 6px; cursor: pointer;">${buttonText}</button>
+                            </div>`;
+                    }
                 })()}
             `;
         }
@@ -381,9 +411,17 @@
                     const ageInMs = vehicleData.timestamp ? Date.now() - (vehicleData.timestamp * 1000) : Infinity;
                     const isStale = ageInMs > STALE_TIMEOUT_MS;
                     const trip = vehicleData?.trip;
-                    const routeId = trip?.route_id || trip?.routeId;
+                    const routeId = trip?.route_id || trip?.routeId || '';
                     const direction = `-${trip?.direction_id} `;
-                    const arrowColor = ROUTE_COLORS[routeId] || DEFAULT_ARROW_COLOR;
+
+                    // Determine arrow color based on route ID, with partial matching fallback
+                    let arrowColor = ROUTE_COLORS[routeId];
+                    if (!arrowColor) {
+                        const bestMatch = Object.keys(ROUTE_COLORS)
+                            .filter(key => routeId.includes(key))
+                            .sort((a, b) => b.length - a.length)[0];
+                        arrowColor = bestMatch ? ROUTE_COLORS[bestMatch] : DEFAULT_ARROW_COLOR;
+                    }
 
                     if (arrowColor === DEFAULT_ARROW_COLOR) {
                         console.warn(`No route color defined for route ID: ${routeId}`);
@@ -444,7 +482,7 @@
         }
 
         // --- Initial Fetch and Periodic Refresh ---
-        fetchAndDisplayVehicles(); // Initial load
+        loadRouteColors().then(fetchAndDisplayVehicles); // Initial load
         setInterval(fetchAndDisplayVehicles, REFRESH_INTERVAL_MS); // Refresh periodically
 
         document.addEventListener("visibilitychange", () => {

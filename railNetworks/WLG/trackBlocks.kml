@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2" xmlns:kml="http://www.opengis.net/kml/2.2" xmlns:atom="http://www.w3.org/2005/Atom">
 <Document>
-	<name>trackBlocks.kml</name>
+	<name>WLG-TrackBLocks</name>
+	<atom:link rel="app" href="https://www.google.com/earth/about/versions/#earth-pro" title="Google Earth Pro 7.3.7.1155"></atom:link>
 	<StyleMap id="msn_ylw-pushpin">
 		<Pair>
 			<key>normal</key>
@@ -20,6 +21,8 @@
 			</Icon>
 			<hotSpot x="20" y="2" xunits="pixels" yunits="pixels"/>
 		</IconStyle>
+		<BalloonStyle>
+		</BalloonStyle>
 		<PolyStyle>
 			<color>bfffffff</color>
 			<colorMode>random</colorMode>
@@ -34,6 +37,8 @@
 			</Icon>
 			<hotSpot x="20" y="2" xunits="pixels" yunits="pixels"/>
 		</IconStyle>
+		<BalloonStyle>
+		</BalloonStyle>
 		<PolyStyle>
 			<color>bfffffff</color>
 			<colorMode>random</colorMode>
@@ -44,7 +49,7 @@
 		<name>WLG-TrackBlocks</name>
 		<open>1</open>
 		<Placemark>
-			<name>100 - Wellington 9</name>
+			<name>100 - Wellington 1</name>
 			<styleUrl>#msn_ylw-pushpin</styleUrl>
 			<Polygon>
 				<tessellate>1</tessellate>
@@ -58,7 +63,7 @@
 			</Polygon>
 		</Placemark>
 		<Placemark>
-			<name>101 - Wellington 7/8</name>
+			<name>101 - Wellington 2/3</name>
 			<styleUrl>#msn_ylw-pushpin</styleUrl>
 			<Polygon>
 				<tessellate>1</tessellate>
@@ -72,7 +77,7 @@
 			</Polygon>
 		</Placemark>
 		<Placemark>
-			<name>102 - Wellington 5/6</name>
+			<name>102 - Wellington 4/5</name>
 			<styleUrl>#msn_ylw-pushpin</styleUrl>
 			<Polygon>
 				<tessellate>1</tessellate>
@@ -86,7 +91,7 @@
 			</Polygon>
 		</Placemark>
 		<Placemark>
-			<name>103 - Wellington 3/4</name>
+			<name>103 - Wellington 6/7</name>
 			<styleUrl>#msn_ylw-pushpin</styleUrl>
 			<Polygon>
 				<tessellate>1</tessellate>
@@ -100,7 +105,7 @@
 			</Polygon>
 		</Placemark>
 		<Placemark>
-			<name>104 - Wellington 1/2</name>
+			<name>104 - Wellington 8/9</name>
 			<styleUrl>#msn_ylw-pushpin</styleUrl>
 			<Polygon>
 				<tessellate>1</tessellate>
@@ -129,14 +134,13 @@
 		</Placemark>
 		<Placemark>
 			<name>105 [6]</name>
-			<open>1</open>
 			<styleUrl>#msn_ylw-pushpin</styleUrl>
 			<Polygon>
 				<tessellate>1</tessellate>
 				<outerBoundaryIs>
 					<LinearRing>
 						<coordinates>
-							174.7819747820149,-41.27664269915357,0 174.7828625556771,-41.27705529978522,0 174.7849802793145,-41.27381595416187,0 174.7838453088892,-41.27230676900128,0 174.7820523251658,-41.27286070325857,0 174.7819747820149,-41.27664269915357,0 
+							174.7819747820149,-41.27664269915357,0 174.7828625556771,-41.27705529978522,0 174.7849802793145,-41.27381595416187,0 174.7840017041043,-41.27225298736889,0 174.7820523251658,-41.27286070325857,0 174.7819747820149,-41.27664269915357,0 
 						</coordinates>
 					</LinearRing>
 				</outerBoundaryIs>
@@ -150,7 +154,7 @@
 				<outerBoundaryIs>
 					<LinearRing>
 						<coordinates>
-							174.7820439093002,-41.27290129809077,0 174.7838684534477,-41.27232988299297,0 174.7826031125174,-41.27011661762501,0 174.7823757105266,-41.26921738206311,0 174.7827170375448,-41.26745199060056,0 174.7830494345944,-41.26696620198322,0 174.7825099116353,-41.26679422953909,0 174.7805760688467,-41.26906394310061,0 174.7820439093002,-41.27290129809077,0 
+							174.7820439093002,-41.27290129809077,0 174.7840145909522,-41.2722704563728,0 174.7827685937396,-41.27006424228548,0 174.7825980731239,-41.26921974766302,0 174.7827170375448,-41.26745199060056,0 174.7830494345944,-41.26696620198322,0 174.7825099116353,-41.26679422953909,0 174.7805760688467,-41.26906394310061,0 174.7820439093002,-41.27290129809077,0 
 						</coordinates>
 					</LinearRing>
 				</outerBoundaryIs>
@@ -158,28 +162,27 @@
 		</Placemark>
 		<Placemark>
 			<name>109</name>
-			<open>1</open>
 			<styleUrl>#msn_ylw-pushpin</styleUrl>
 			<Polygon>
 				<tessellate>1</tessellate>
 				<outerBoundaryIs>
 					<LinearRing>
 						<coordinates>
-							174.7820463454186,-41.27290278699293,0 174.7838634181104,-41.27232962287167,0 174.7826031125174,-41.27011661762501,0 174.7823757105266,-41.26921738206311,0 174.7827170375448,-41.26745199060056,0 174.7830494345944,-41.26696620198322,0 174.7825099116353,-41.26679422953909,0 174.7805760688467,-41.26906394310061,0 174.7820463454186,-41.27290278699293,0 
+							174.7820463454186,-41.27290278699293,0 174.7840076812998,-41.2722649661729,0 174.7827811453138,-41.27007697015033,0 174.7826064682766,-41.26921857862359,0 174.7827170375448,-41.26745199060056,0 174.7830494345944,-41.26696620198322,0 174.7825099116353,-41.26679422953909,0 174.7805760688467,-41.26906394310061,0 174.7820463454186,-41.27290278699293,0 
 						</coordinates>
 					</LinearRing>
 				</outerBoundaryIs>
 			</Polygon>
 		</Placemark>
 		<Placemark>
-			<name>110</name>
+			<name>110 [!6]</name>
 			<styleUrl>#msn_ylw-pushpin</styleUrl>
 			<Polygon>
 				<tessellate>1</tessellate>
 				<outerBoundaryIs>
 					<LinearRing>
 						<coordinates>
-							174.7830553238131,-41.26696896775993,0 174.7846383932371,-41.26532398981684,0 174.7843457161543,-41.26516266393367,0 174.7825067375381,-41.26679450233591,0 174.7830553238131,-41.26696896775993,0 
+							174.7830553238131,-41.26696896775993,0 174.7849049418508,-41.26545624532677,0 174.7842201808865,-41.26509304647626,0 174.7825067375381,-41.26679450233591,0 174.7830553238131,-41.26696896775993,0 
 						</coordinates>
 					</LinearRing>
 				</outerBoundaryIs>
@@ -200,15 +203,14 @@
 			</Polygon>
 		</Placemark>
 		<Placemark>
-			<name>112</name>
-			<open>1</open>
+			<name>112 [!6]</name>
 			<styleUrl>#msn_ylw-pushpin</styleUrl>
 			<Polygon>
 				<tessellate>1</tessellate>
 				<outerBoundaryIs>
 					<LinearRing>
 						<coordinates>
-							174.7843308441881,-41.26516617069685,0 174.7849041660375,-41.26546664988239,0 174.7886861472878,-41.26217168380686,0 174.7880891192457,-41.26145664536557,0 174.7843308441881,-41.26516617069685,0 
+							174.7842159564799,-41.26509878765245,0 174.7849041660375,-41.26546664988239,0 174.7886861472878,-41.26217168380686,0 174.7880891192457,-41.26145664536557,0 174.7842159564799,-41.26509878765245,0 
 						</coordinates>
 					</LinearRing>
 				</outerBoundaryIs>
@@ -230,7 +232,6 @@
 		</Placemark>
 		<Placemark>
 			<name>114</name>
-			<open>1</open>
 			<styleUrl>#msn_ylw-pushpin</styleUrl>
 			<Polygon>
 				<tessellate>1</tessellate>
@@ -268,7 +269,6 @@
 		</Placemark>
 		<Placemark>
 			<name>116 Kaiwharawhara</name>
-			<open>1</open>
 			<styleUrl>#msn_ylw-pushpin</styleUrl>
 			<Polygon>
 				<tessellate>1</tessellate>
@@ -863,7 +863,7 @@
 				<outerBoundaryIs>
 					<LinearRing>
 						<coordinates>
-							175.0465778035102,-41.1347707448274,0 175.0467139331285,-41.13495659100466,0 175.0577520966208,-41.13103731696149,0 175.0576391548976,-41.13084228663596,0 175.0465778035102,-41.1347707448274,0 
+							175.0464489348536,-41.1346128749451,0 175.0469264163337,-41.13527038846474,0 175.0578789236187,-41.13120491261659,0 175.0575294369256,-41.13066045830294,0 175.0464489348536,-41.1346128749451,0 
 						</coordinates>
 					</LinearRing>
 				</outerBoundaryIs>
@@ -877,7 +877,7 @@
 				<outerBoundaryIs>
 					<LinearRing>
 						<coordinates>
-							175.0577548852987,-41.13104071302047,0 175.060086145213,-41.13019445072153,0 175.0599635717507,-41.12999087340523,0 175.0576383266218,-41.13084498015499,0 175.0577548852987,-41.13104071302047,0 
+							175.0578353818682,-41.1311989778896,0 175.060235020579,-41.13033288474726,0 175.0598558156757,-41.12985925131222,0 175.0574925716284,-41.13064969254391,0 175.0578353818682,-41.1311989778896,0 
 						</coordinates>
 					</LinearRing>
 				</outerBoundaryIs>
@@ -961,7 +961,7 @@
 				<outerBoundaryIs>
 					<LinearRing>
 						<coordinates>
-							175.1355562105133,-41.10804801777733,0 175.1697698603867,-41.1201572666147,0 175.1720327928787,-41.09795319264288,0 175.1354673115036,-41.10767440205373,0 175.1355562105133,-41.10804801777733,0 
+							175.1355562105133,-41.10804801777733,0 175.2183291092885,-41.13560483130623,0 175.18615031508,-41.09773275730042,0 175.1354673115036,-41.10767440205373,0 175.1355562105133,-41.10804801777733,0 
 						</coordinates>
 					</LinearRing>
 				</outerBoundaryIs>
@@ -1017,7 +1017,7 @@
 				<outerBoundaryIs>
 					<LinearRing>
 						<coordinates>
-							175.4005365293715,-41.06823570138305,0 175.4037489438742,-41.06664642304479,0 175.4035044332128,-41.06650646343119,0 175.4003347136945,-41.06796820463714,0 175.4005365293715,-41.06823570138305,0 
+							175.4007495566299,-41.06857303569605,0 175.4042724828043,-41.06713357162526,0 175.4032338570004,-41.0663044680425,0 175.4000469475672,-41.06763389241744,0 175.4007495566299,-41.06857303569605,0 
 						</coordinates>
 					</LinearRing>
 				</outerBoundaryIs>
@@ -1031,7 +1031,7 @@
 				<outerBoundaryIs>
 					<LinearRing>
 						<coordinates>
-							175.4035080860579,-41.06650912820249,0 175.4037335487781,-41.06664739668638,0 175.4475499064174,-41.04934345710375,0 175.4473547069221,-41.04899519358499,0 175.4160611115992,-41.05538995836216,0 175.4035080860579,-41.06650912820249,0 
+							175.4032236695646,-41.06630958585168,0 175.404272473426,-41.06716237504216,0 175.4475499064174,-41.04934345710375,0 175.4473547069221,-41.04899519358499,0 175.4160611115992,-41.05538995836216,0 175.4032236695646,-41.06630958585168,0 
 						</coordinates>
 					</LinearRing>
 				</outerBoundaryIs>
@@ -1891,7 +1891,6 @@
 				</outerBoundaryIs>
 			</Polygon>
 		</Placemark>
-		<atom:link rel="app" href="https://www.google.com/earth/about/versions/#earth-pro" title="Google Earth Pro 7.3.6.10201"></atom:link>
 	</Folder>
 </Document>
 </kml>

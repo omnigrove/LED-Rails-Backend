@@ -7,13 +7,15 @@
     <title>Viewer</title>
     <script>
         // --- Dynamic Title based on URL ---
-        (function() {
+        (function () {
             // Try to extract region from pathname, e.g. /wlg-ltm/api/map or /WLG/api/map
             const path = window.location.pathname.toLowerCase();
-            const match = path.match(/^\/?([^\/-]+)(?:-ltm)?[^\/]*\/api/);
+            const match = path.match(/^\/?([^\/-]+)(?:-ltm)?[^\/]*\/(?:api|viewer|timetable|tracked)/);
             if (match) {
                 const region = match[1].toUpperCase();
-                document.title = region + ' Viewer';
+                const isTracked = /\/tracked\/?$/.test(path);
+                const isTimetable = /\/timetable\/?$/.test(path);
+                document.title = region + (isTracked ? ' Tracked' : isTimetable ? ' Timetable' : ' Viewer');
             }
         })();
     </script>
@@ -68,9 +70,9 @@
             z-index: 1000;
             backdrop-filter: blur(5px);
             border: 1px solid #444;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
         }
-        
+
         #history-controls button {
             background: #444;
             color: white;
@@ -97,11 +99,241 @@
             flex-grow: 1;
             cursor: pointer;
         }
-        
+
         #history-label {
             min-width: 30px;
             text-align: center;
             font-variant-numeric: tabular-nums;
+        }
+
+        /* Timetable and tracked modes (/timetable, /tracked): hide the history controls and show the route panel view */
+        #timetable-view {
+            display: none;
+        }
+
+        body.timetable-mode #history-controls {
+            display: none;
+        }
+
+        body.timetable-mode #timetable-main .pcb-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+        }
+
+        body.timetable-mode #timetable-view {
+            display: flex;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            color: #dddddd;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #000000;
+        }
+
+        #timetable-main {
+            flex: 1 1 auto;
+            position: relative;
+            overflow: hidden;
+        }
+
+        #tt-toggle {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 32px;
+            height: 32px;
+            padding: 0;
+            background: #444444;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+
+        #tt-toggle:hover {
+            background: #666666;
+        }
+
+        #timetable-panel {
+            width: 480px;
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            background-color: #111111;
+            border-left: 1px solid #333333;
+        }
+
+        body.panel-hidden #timetable-panel {
+            display: none;
+        }
+
+        @media (max-width: 768px) {
+            body.timetable-mode #timetable-view {
+                flex-direction: column;
+            }
+
+            #timetable-main {
+                flex: 1 1 0;
+                min-height: 0;
+            }
+
+            #timetable-panel {
+                width: 100%;
+                height: 50%;
+                border-left: none;
+                border-top: 1px solid #333333;
+            }
+        }
+
+        .tt-header {
+            padding: 12px;
+            border-bottom: 1px solid #333333;
+        }
+
+        .tt-header strong {
+            font-size: 16px;
+        }
+
+        #tt-meta {
+            font-size: 12px;
+            color: #888888;
+            margin: 4px 0 8px;
+        }
+
+        .tt-buttons button {
+            background: #444444;
+            color: white;
+            border: none;
+            padding: 5px 12px;
+            border-radius: 15px;
+            cursor: pointer;
+            font-weight: bold;
+            margin-right: 6px;
+        }
+
+        .tt-buttons button:hover {
+            background: #666666;
+        }
+
+        #tt-groups {
+            flex: 1 1 auto;
+            overflow-y: auto;
+            padding: 8px 12px;
+        }
+
+        .tt-group summary {
+            font-weight: bold;
+            cursor: pointer;
+            padding: 4px 0;
+        }
+
+        .tt-count {
+            font-weight: normal;
+            color: #888888;
+            font-size: 12px;
+        }
+
+        .tt-desc {
+            margin: 6px 0 2px 18px;
+            font-size: 13px;
+        }
+
+        .tt-route {
+            display: block;
+            margin: 2px 0 2px 36px;
+            font-size: 12px;
+            color: #aaaaaa;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .tt-repeat {
+            font-weight: bold;
+            color: #ffffff;
+        }
+
+        .tt-led-tooltip {
+            position: fixed;
+            z-index: 1000;
+            max-width: 420px;
+            max-height: 320px;
+            overflow-y: auto;
+            background: #111111;
+            border: 1px solid #444444;
+            border-radius: 6px;
+            padding: 8px 10px;
+            font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+            font-size: 12px;
+            color: #dddddd;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+            display: none;
+        }
+
+        .tt-led-tooltip .tt-led-title {
+            font-weight: 600;
+            color: #ffffff;
+            margin-bottom: 4px;
+        }
+
+        .tt-led-tooltip .tt-led-star {
+            color: #ffd54a;
+        }
+
+        .tt-stops {
+            margin: 0 0 2px 60px;
+            font-size: 11px;
+            color: #888888;
+        }
+
+        .tt-stops summary {
+            cursor: pointer;
+        }
+
+        .tt-stop {
+            white-space: nowrap;
+        }
+
+        .tt-led-tooltip .tt-led-route {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            white-space: nowrap;
+            margin: 2px 0;
+        }
+
+        .tt-times {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .tt-time {
+            background: #222222;
+            padding: 3px 6px;
+            border-radius: 4px;
+            font-size: 13px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .tt-swatch {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 2px;
+            vertical-align: middle;
+        }
+
+        .tt-empty {
+            color: #888888;
+            text-align: center;
+            padding: 40px;
         }
     </style>
 </head>
@@ -119,14 +351,39 @@
         <span id="history-label">1</span>
     </div>
 
+    <div id="timetable-view">
+        <main id="timetable-main">
+            <button id="tt-toggle" type="button" aria-expanded="true" aria-label="Hide panel" title="Hide panel"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><line x1="15" y1="4" x2="15" y2="20" stroke="currentColor" stroke-width="2"/></svg></button>
+        </main>
+        <aside id="timetable-panel">
+            <div class="tt-header">
+                <strong id="tt-title">Timetable</strong>
+                <div id="tt-meta"></div>
+                <div class="tt-buttons">
+                    <button id="tt-all" type="button">Select all</button>
+                    <button id="tt-none" type="button">Select none</button>
+                </div>
+            </div>
+            <div id="tt-groups"></div>
+        </aside>
+    </div>
+
     <script>
         const DEFAULT_COLOR = '#444444';
-        const POS_ENDPOINT = window.location.pathname.replace(/\/api\/viewer/, '/api/positions.csv');
-        const SVG_ENDPOINT = window.location.pathname.replace(/\/api\/viewer/, '/api/pcb.svg');
-        let DATA_ENDPOINT = window.location.pathname.replace(/\/api\/viewer/, '/100.json');
+        // Network base path, e.g. /syd-ltm, from /syd-ltm/viewer, /syd-ltm/api/viewer, /syd-ltm/timetable or /syd-ltm/api/tracked
+        const BASE_PATH = window.location.pathname.replace(/\/(api\/)?(viewer|timetable|tracked)\/?$/, '');
+        const IS_TIMETABLE = /\/timetable\/?$/.test(window.location.pathname);
+        const IS_TRACKED = /\/tracked\/?$/.test(window.location.pathname);
+        // True route colours (config routeColors) rather than the tweaked LED colours; ledRouteHex[colourId] is a hex or null
+        let ledRouteHex = [];
+        fetch(BASE_PATH + '/api/ledRouteColors').then(r => r.json()).then(list => { ledRouteHex = list; }).catch(() => { });
+        const POS_ENDPOINT = BASE_PATH + '/api/positions.csv';
+        const SVG_ENDPOINT = BASE_PATH + '/api/pcb.svg';
+        let DATA_ENDPOINT = BASE_PATH + '/100.json';
         if (window.location.pathname.includes('akl')) {
-            DATA_ENDPOINT = window.location.pathname.replace(/\/api\/viewer/, '/110.json');
+            DATA_ENDPOINT = BASE_PATH + '/110.json';
         }
+        document.body.classList.toggle('timetable-mode', IS_TIMETABLE || IS_TRACKED);
         const DEBUG = true ? window.location.hostname === 'localhost' : false;
 
         class ComponentPositionParser {
@@ -199,10 +456,11 @@
 
         // Store references to LED elements
         const ledElements = new Map();
+        const ledPositions = new Map();
 
         // History Management
         const MAX_HISTORY = 2000;
-        const history = []; 
+        const history = [];
         const currentLedState = new Map();
         let isLive = true;
         let historyIndex = -1;
@@ -253,16 +511,16 @@
 
         function goHistory(index) {
             if (history.length === 0) return;
-            
+
             // Clamp index
             index = Math.max(0, Math.min(index, history.length - 1));
-            
+
             isLive = false;
             historyIndex = index;
-            
+
             // Update UI
             updateControlsUI();
-            
+
             // Render state
             renderState(history[index]);
         }
@@ -280,7 +538,7 @@
             const btnLive = document.getElementById('btn-live');
 
             slider.max = Math.max(0, history.length - 1);
-            
+
             if (isLive) {
                 slider.value = history.length - 1;
                 btnLive.classList.add('live-active');
@@ -297,7 +555,7 @@
                 // Deep clone the map
                 const snapshot = new Map(currentLedState);
                 history.push(snapshot);
-                
+
                 if (history.length > MAX_HISTORY) {
                     history.shift();
                     // Adjust historyIndex if we are viewing history
@@ -309,7 +567,7 @@
                         }
                     }
                 }
-                
+
                 updateControlsUI();
             }, 0);
         }
@@ -342,6 +600,7 @@
             if (refNum !== null) {
                 group.setAttribute('data-ref', refNum);
                 ledElements.set(refNum, group);
+                ledPositions.set(String(refNum), { x, y });
                 currentLedState.set(refNum, color);
             }
 
@@ -429,6 +688,7 @@
 
         // Function to get color by ID from colors map
         function getColorById(colors, id) {
+            if (ledRouteHex[id]) return ledRouteHex[id];
             if (colors[id]) {
                 return rgbToHex(colors[id]);
             }
@@ -500,7 +760,7 @@
             let delay = 15000; // Default to 15 seconds (in case no update info)
             if (apiData.update) {
                 const nextFetchTime = (apiData.timestamp + apiData.update) * 1000;
-                delay = Math.max(0, (nextFetchTime - Date.now()) + ((1+Math.random()) * 1000)); // Add 1000-1999 ms random jitter
+                delay = Math.max(0, (nextFetchTime - Date.now()) + ((1 + Math.random()) * 1000)); // Add 1000-1999 ms random jitter
             }
 
             if (delay < 6000) delay = 6000; // Minimum 6 seconds between fetches (to avoid hammering)
@@ -539,6 +799,9 @@
         // Usage example:
         const positionParser = new ComponentPositionParser();
 
+        if (IS_TIMETABLE) initTimetable();
+        if (IS_TRACKED) initTracked();
+
         positionParser.loadPositions().then(() => {
             console.log('Board dimensions:', positionParser.boardWidth, 'x', positionParser.boardHeight);
         });
@@ -562,19 +825,40 @@
                     const svgRect = svg.getBoundingClientRect();
                     positionParser.svgWidth = svgRect.width;
                     positionParser.svgHeight = svgRect.height;
+                    const baseW = svgRect.width;
+                    const baseH = svgRect.height;
 
                     // --- Zoom and pan setup (wheel zoom + pointer drag pan) ---
                     svg.style.transformOrigin = '0 0';
+                    svg.style.maxWidth = 'none';
+                    svg.style.maxHeight = 'none';
                     let transform = { x: 0, y: 0, k: 1 };
-                    let evCache = []; 
+                    let evCache = [];
                     let prevDiff = -1;
                     let prevCenter = { x: 0, y: 0 };
                     let panStart = { x: 0, y: 0 };
 
+                    // Zoom changes the rendered size (not a CSS scale) so the vector art is redrawn sharp
                     function updateTransform() {
-                        svg.style.transform = `translate(${transform.x}px, ${transform.y}px) scale(${transform.k})`;
-                        // Update SVG rendering
+                        svg.style.width = `${baseW * transform.k}px`;
+                        svg.style.height = `${baseH * transform.k}px`;
+                        svg.style.transform = `translate(${transform.x}px, ${transform.y}px)`;
                     }
+
+                    // Centre the PCB in the view and scale it to fit
+                    function fitToView() {
+                        const cRect = container.getBoundingClientRect();
+                        if (!baseW || !baseH || !cRect.width || !cRect.height) return;
+                        const k = Math.min(cRect.width / baseW, cRect.height / baseH) * 0.98;
+                        transform = {
+                            k,
+                            x: (cRect.width - baseW * k) / 2,
+                            y: (cRect.height - baseH * k) / 2
+                        };
+                        updateTransform();
+                    }
+                    fitToView();
+                    window.addEventListener('resize', fitToView);
 
                     const getPointFromEvent = (e) => {
                         const rect = container.getBoundingClientRect();
@@ -587,7 +871,7 @@
                     container.addEventListener('wheel', (e) => {
                         e.preventDefault();
                         const { x, y } = getPointFromEvent(e);
-                        
+
                         // Use a smoother zoom factor based on delta magnitude
                         // Standard mouse wheel delta is usually +/- 100 or +/- 120
                         // Trackpads can be smaller.
@@ -595,10 +879,10 @@
                         // Limit delta to avoid huge jumps
                         const delta = Math.max(-200, Math.min(200, rawDelta));
                         const factor = Math.exp(delta * 0.002);
-                        
+
                         const newScale = Math.min(20, Math.max(0.05, transform.k * factor));
                         const scaleRatio = newScale / transform.k;
-                        
+
                         transform.x = x - (x - transform.x) * scaleRatio;
                         transform.y = y - (y - transform.y) * scaleRatio;
                         transform.k = newScale;
@@ -613,7 +897,7 @@
                     container.addEventListener('pointerdown', (ev) => {
                         evCache.push(ev);
                         container.setPointerCapture(ev.pointerId);
-                        
+
                         if (evCache.length === 1) {
                             const { x, y } = getPointFromEvent(ev);
                             panStart.x = x - transform.x;
@@ -639,7 +923,7 @@
                                 evCache[0].clientX - evCache[1].clientX,
                                 evCache[0].clientY - evCache[1].clientY
                             );
-                            
+
                             const rect = container.getBoundingClientRect();
                             const curCenter = {
                                 x: (evCache[0].clientX + evCache[1].clientX) / 2 - rect.left,
@@ -650,7 +934,7 @@
                                 const factor = curDiff / prevDiff;
                                 const newScale = Math.min(20, Math.max(0.05, transform.k * factor));
                                 const scaleRatio = newScale / transform.k; // Actual applied scale ratio
-                                
+
                                 // Math for simultaneous Pan + Zoom:
                                 // newTx = curCenter - (prevCenter - oldTx) * scaleRatio
                                 transform.x = curCenter.x - (prevCenter.x - transform.x) * scaleRatio;
@@ -658,10 +942,10 @@
                                 transform.k = newScale;
                                 updateTransform();
                             }
-                            
+
                             prevDiff = curDiff;
                             prevCenter = curCenter;
-                            
+
                         } else if (evCache.length === 1) {
                             const { x, y } = getPointFromEvent(ev);
                             transform.x = x - panStart.x;
@@ -674,20 +958,20 @@
                         removeEvent(ev);
                         if (evCache.length < 2) prevDiff = -1;
                         if (evCache.length === 1) {
-                             const { x, y } = getPointFromEvent(evCache[0]);
-                             panStart.x = x - transform.x;
-                             panStart.y = y - transform.y;
+                            const { x, y } = getPointFromEvent(evCache[0]);
+                            panStart.x = x - transform.x;
+                            panStart.y = y - transform.y;
                         }
                         // Only release if no pointers left? 
                         // Actually releasePointerCapture is per pointerId, so it's fine.
-                        try { container.releasePointerCapture(ev.pointerId); } catch (err) {}
+                        try { container.releasePointerCapture(ev.pointerId); } catch (err) { }
                     };
 
                     container.addEventListener('pointerup', resetPinch);
                     container.addEventListener('pointercancel', resetPinch);
                     // listener for lostpointercapture to be safe, treat like cancel
                     container.addEventListener('lostpointercapture', resetPinch);
-                    
+
                     // Removed pointerout/leave to prevent interruption by child elements
 
                     // --- end zoom/pan setup ---
@@ -703,8 +987,12 @@
                         // Add initial state to history
                         addToHistory();
 
-                        // Start fetching LED updates after LEDs are drawn
-                        setTimeout(fetchAndUpdateLEDs, 1000);
+                        // Timetable and tracked modes colour the LEDs from the selected routes instead of live data
+                        if (IS_TIMETABLE || IS_TRACKED) {
+                            renderMain();
+                        } else {
+                            setTimeout(fetchAndUpdateLEDs, 1000);
+                        }
                     }, 100);
                 }
             })
@@ -713,8 +1001,607 @@
                 document.getElementById('svg-container').innerHTML =
                     '<div style="color: white; text-align: center; padding: 20px;">Failed to load map</div>';
             });
-            
+
         initHistoryControls();
+
+        // ---- Timetable view (/timetable) ----
+        const ttState = { routes: [], selected: new Set(), hoverKeys: new Set(), collapsed: new Set(), stopsOpen: new Set(), version: null, ledRoutes: new Map() };
+
+        function el(tag, props = {}, children = []) {
+            const node = document.createElement(tag);
+            for (const [k, v] of Object.entries(props)) {
+                if (k === 'text') node.textContent = v;
+                else if (k === 'className') node.className = v;
+                else node.setAttribute(k, v);
+            }
+            for (const child of children) node.appendChild(child);
+            return node;
+        }
+
+        function formatTime(seconds) {
+            const h = Math.floor(seconds / 3600);
+            const m = Math.floor((seconds % 3600) / 60);
+            const pad = n => String(n).padStart(2, '0');
+            const suffix = h >= 24 ? ' (+1)' : '';
+            return `${pad(h % 24)}:${pad(m)}${suffix}`;
+        }
+
+        function routeColor(route) {
+            const [r, g, b] = route.color || [68, 68, 68];
+            return `rgb(${r}, ${g}, ${b})`;
+        }
+
+        // Each route entry is one block path; two paths with the same endpoints get separate labels
+        function assignRouteLabels(routes) {
+            const pathsByGroup = new Map();
+            for (const route of routes) {
+                const base = route.routeDescription || route.routeName || route.routeId;
+                const group = `${route.routeShortName || route.routeName || route.routeId}|${base}`;
+                const pathKey = (route.blocks || []).map(b => b.blockNumber).join(',');
+                if (!pathsByGroup.has(group)) pathsByGroup.set(group, []);
+                const paths = pathsByGroup.get(group);
+                if (!paths.includes(pathKey)) paths.push(pathKey);
+                Object.assign(route, { baseLabel: base, group, pathKey });
+            }
+            for (const route of routes) {
+                const paths = pathsByGroup.get(route.group);
+                route.label = paths.length > 1 ? `${route.baseLabel} (route ${paths.indexOf(route.pathKey) + 1})` : route.baseLabel;
+            }
+        }
+
+        function groupTimetableRoutes(routes) {
+            const groups = new Map();
+            for (const route of routes) {
+                const key = route.routeShortName || route.routeName || route.routeId;
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push(route);
+            }
+            for (const routes of groups.values()) {
+                routes.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+            }
+            return [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+        }
+
+        function renderPanel() {
+            const container = document.getElementById('tt-groups');
+            container.replaceChildren();
+            for (const [name, routes] of groupTimetableRoutes(ttState.routes)) {
+                // Routes with the same label have the same block path and share one row; its checkbox controls all of them
+                const byLabel = new Map();
+                for (const r of routes) {
+                    if (!byLabel.has(r.label)) byLabel.set(r.label, []);
+                    byLabel.get(r.label).push(r);
+                }
+                const routeRows = [...byLabel.entries()].map(([d, entries]) => {
+                    const cb = el('input', { type: 'checkbox' });
+                    cb.checked = entries.every(r => ttState.selected.has(r.key));
+                    cb.indeterminate = !cb.checked && entries.some(r => ttState.selected.has(r.key));
+                    cb.addEventListener('change', () => {
+                        for (const r of entries) {
+                            if (cb.checked) ttState.selected.add(r.key);
+                            else ttState.selected.delete(r.key);
+                        }
+                        renderPanel();
+                        renderMain();
+                    });
+                    const label = el('label', { className: 'tt-route' }, [
+                        cb,
+                        el('span', { className: 'tt-swatch', style: `background:${routeColor(entries[0])}; margin:0 6px 0 4px` }),
+                        el('span', {
+                            className: d !== entries[0].baseLabel ? 'tt-repeat' : '',
+                            text: d
+                        })
+                    ]);
+                    label.addEventListener('mouseenter', () => {
+                        ttState.hoverKeys = new Set(entries.map(r => r.key));
+                        renderMain();
+                    });
+                    label.addEventListener('mouseleave', () => {
+                        ttState.hoverKeys = new Set();
+                        renderMain();
+                    });
+
+                    const stops = entries[0].stops || [];
+                    if (!stops.length) return label;
+                    const stopsKey = `${name}|${d}`;
+                    const stopsList = el('details', { className: 'tt-stops' }, [
+                        el('summary', { text: `Stops (${stops.length})` }),
+                        ...stops.map(s => el('div', { className: 'tt-stop', text: s.stationName }))
+                    ]);
+                    stopsList.open = ttState.stopsOpen.has(stopsKey);
+                    stopsList.addEventListener('toggle', () => {
+                        if (stopsList.open) ttState.stopsOpen.add(stopsKey);
+                        else ttState.stopsOpen.delete(stopsKey);
+                    });
+                    return el('div', {}, [label, stopsList]);
+                });
+
+                const groupBox = el('input', { type: 'checkbox' });
+                const selectedCount = routes.filter(r => ttState.selected.has(r.key)).length;
+                groupBox.checked = selectedCount === routes.length && routes.length > 0;
+                groupBox.indeterminate = selectedCount > 0 && selectedCount < routes.length;
+                groupBox.addEventListener('change', () => {
+                    for (const r of routes) {
+                        if (groupBox.checked) ttState.selected.add(r.key);
+                        else ttState.selected.delete(r.key);
+                    }
+                    renderPanel();
+                    renderMain();
+                });
+
+                const summary = el('summary', {}, [
+                    groupBox,
+                    el('span', { text: ' ' + name + ' ' }),
+                    el('span', { className: 'tt-count', text: `(${selectedCount}/${routes.length})` })
+                ]);
+                const details = el('details', { className: 'tt-group' }, [summary, ...routeRows]);
+                details.open = !ttState.collapsed.has(name);
+                details.addEventListener('toggle', () => {
+                    if (details.open) ttState.collapsed.delete(name);
+                    else ttState.collapsed.add(name);
+                });
+                container.appendChild(details);
+            }
+        }
+
+        // Colour every LED used by a selected route with that route's colour; others use the default colour
+        // Selected routes first (dimmed when a hover is active), then hovered routes on top at full strength
+        function routeDrawOrder() {
+            const hovering = ttState.hoverKeys.size > 0;
+            const dimmed = [];
+            const hovered = [];
+            for (const route of ttState.routes) {
+                if (ttState.hoverKeys.has(route.key)) hovered.push({ route, opacity: 1 });
+                else if (ttState.selected.has(route.key)) dimmed.push({ route, opacity: hovering ? 0.25 : 1 });
+            }
+            return [...dimmed, ...hovered];
+        }
+
+        function dimColor(rgb, factor) {
+            return `rgb(${Math.round(rgb[0] * factor)}, ${Math.round(rgb[1] * factor)}, ${Math.round(rgb[2] * factor)})`;
+        }
+
+        function applyRouteColours() {
+            const blockColours = new Map();
+            for (const { route, opacity } of routeDrawOrder()) {
+                const colour = opacity < 1 ? dimColor(route.color || [68, 68, 68], 0.3) : routeColor(route);
+                for (const block of [...(route.blocks || []), ...(route.stops || [])]) {
+                    if (block.blockNumber > 0) blockColours.set(String(block.blockNumber), colour);
+                }
+            }
+            for (const refNum of ledElements.keys()) {
+                updateLED(refNum, blockColours.get(String(refNum)) ?? DEFAULT_COLOR);
+            }
+        }
+
+        function renderMain() {
+            applyRouteColours();
+            renderRouteLines();
+        }
+
+        const SVG_NS = 'http://www.w3.org/2000/svg';
+        const TT_LINE_LAYER_ID = 'tt-route-lines';
+
+        function svgEl(tag, attrs) {
+            const node = document.createElementNS(SVG_NS, tag);
+            for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+            return node;
+        }
+
+        // Consecutive blocks on a route become segments; a block 0 between two blocks marks the segment as a gap
+        function routeSegments(route) {
+            const segments = [];
+            let last = null;
+            let gap = false;
+            for (const block of route.blocks || []) {
+                if (block.blockNumber === 0) {
+                    gap = true;
+                    continue;
+                }
+                if (last !== null) segments.push({ from: last, to: block.blockNumber, gap });
+                last = block.blockNumber;
+                gap = false;
+            }
+            return segments;
+        }
+
+        // Five-point star polygon centred on (cx, cy)
+        function starPoints(cx, cy, outer, inner) {
+            const points = [];
+            for (let i = 0; i < 10; i++) {
+                const r = i % 2 === 0 ? outer : inner;
+                const angle = -Math.PI / 2 + i * Math.PI / 5;
+                points.push(`${cx + r * Math.cos(angle)},${cy + r * Math.sin(angle)}`);
+            }
+            return points.join(' ');
+        }
+
+        function invertedColor(rgb) {
+            const [r, g, b] = rgb || [68, 68, 68];
+            return `rgb(${255 - r}, ${255 - g}, ${255 - b})`;
+        }
+
+        // Line width grows logarithmically with the number of trips using the line
+        function lineWidthForTrips(trips) {
+            return 0.1 + 0.15 * Math.log(Math.max(1, trips));
+        }
+
+        function routeLineWidth(route) {
+            return lineWidthForTrips(route.startTimes?.length ?? 1);
+        }
+
+        // Undirected key so trips in both directions between the same two LEDs share a line
+        function segmentPairKey(seg) {
+            return [String(seg.from), String(seg.to)].sort().join(',');
+        }
+
+        // Tracked trails each carry one train, so count the distinct trails crossing each LED pair
+        function sharedPairTrails(drawn) {
+            const trailsByPair = new Map();
+            for (const { route } of drawn) {
+                for (const seg of routeSegments(route)) {
+                    const key = segmentPairKey(seg);
+                    if (!trailsByPair.has(key)) trailsByPair.set(key, new Set());
+                    trailsByPair.get(key).add(route.key);
+                }
+            }
+            return trailsByPair;
+        }
+
+        // Draw each selected route's segments between its LEDs, with arrows (or an X for gaps)
+        function renderRouteLines() {
+            const svg = document.querySelector('.pcb-container svg');
+            if (!svg) return;
+            svg.querySelector('#' + TT_LINE_LAYER_ID)?.remove();
+
+            const root = svgEl('g', { id: TT_LINE_LAYER_ID, 'pointer-events': 'none' });
+            const drawn = routeDrawOrder();
+            const sharedTrails = IS_TRACKED ? sharedPairTrails(drawn) : null;
+            for (const { route, opacity } of drawn) {
+                const layer = svgEl('g', { opacity });
+                root.appendChild(layer);
+                const colour = routeColor(route);
+                const gapColour = invertedColor(route.color);
+                const lineWidth = routeLineWidth(route);
+                for (const seg of routeSegments(route)) {
+                    const a = ledPositions.get(String(seg.from));
+                    const b = ledPositions.get(String(seg.to));
+                    if (!a || !b) continue;
+                    const stroke = seg.gap ? gapColour : colour;
+                    const width = sharedTrails ? lineWidthForTrips(sharedTrails.get(segmentPairKey(seg)).size) : lineWidth;
+                    const mx = (a.x + b.x) / 2;
+                    const my = (a.y + b.y) / 2;
+                    const angle = Math.atan2(b.y - a.y, b.x - a.x);
+                    const ux = Math.cos(angle);
+                    const uy = Math.sin(angle);
+
+                    layer.appendChild(svgEl('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke, 'stroke-width': width }));
+
+                    if (seg.gap) {
+                        const s = 0.5;
+                        layer.appendChild(svgEl('path', {
+                            d: `M${mx - s},${my - s} L${mx + s},${my + s} M${mx - s},${my + s} L${mx + s},${my - s}`,
+                            stroke: gapColour,
+                            'stroke-width': 0.25
+                        }));
+                    } else {
+                        const size = 0.9;
+                        const tipX = mx + ux * size * 0.5;
+                        const tipY = my + uy * size * 0.5;
+                        const baseX = mx - ux * size * 0.5;
+                        const baseY = my - uy * size * 0.5;
+                        const px = -uy * size * 0.4;
+                        const py = ux * size * 0.4;
+                        layer.appendChild(svgEl('polygon', {
+                            points: `${tipX},${tipY} ${baseX + px},${baseY + py} ${baseX - px},${baseY - py}`,
+                            fill: stroke
+                        }));
+                    }
+                }
+                for (const stop of route.stops || []) {
+                    const p = ledPositions.get(String(stop.blockNumber));
+                    if (!p) continue;
+                    layer.appendChild(svgEl('polygon', {
+                        points: starPoints(p.x, p.y - 1.5, 0.6, 0.25),
+                        fill: colour,
+                        stroke: '#000000',
+                        'stroke-width': 0.08
+                    }));
+                }
+            }
+            svg.appendChild(root);
+        }
+
+        // Map each LED ref number to the routes that pass through it
+        function buildLedRouteIndex(routes) {
+            const index = new Map();
+            for (const route of routes) {
+                const label = `${route.routeShortName || route.routeName || route.routeId}: ${route.label}`;
+                const stopRefs = new Set((route.stops || []).map(s => String(s.blockNumber)));
+                for (const block of [...(route.blocks || []), ...(route.stops || [])]) {
+                    const ref = String(block.blockNumber);
+                    if (block.blockNumber === 0) continue;
+                    if (!index.has(ref)) index.set(ref, new Map());
+                    const byLabel = index.get(ref);
+                    if (!byLabel.has(label)) byLabel.set(label, { colour: routeColor(route), keys: [], stop: false });
+                    const entry = byLabel.get(label);
+                    if (!entry.keys.includes(route.key)) entry.keys.push(route.key);
+                    if (stopRefs.has(ref)) entry.stop = true;
+                }
+            }
+            return index;
+        }
+
+        function showLedRoutesTooltip(refNum, x, y) {
+            const tooltip = document.getElementById('tt-led-tooltip');
+            const routes = [...(ttState.ledRoutes.get(String(refNum)) || new Map()).entries()]
+                .sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+            tooltip.replaceChildren(
+                el('div', { className: 'tt-led-title', text: `LED ${refNum} · ${routes.length} route${routes.length === 1 ? '' : 's'}` }),
+                ...(routes.length
+                    ? routes.map(([text, { colour, keys, stop }]) => {
+                        const row = el('div', { className: 'tt-led-route' }, [
+                            el('span', { className: 'tt-swatch', style: `background:${colour}` }),
+                            el('span', { text }),
+                            ...(stop ? [el('span', { className: 'tt-led-star', text: '★', title: 'Stops here' })] : [])
+                        ]);
+                        row.addEventListener('mouseenter', () => {
+                            ttState.hoverKeys = new Set(keys);
+                            renderMain();
+                        });
+                        row.addEventListener('mouseleave', () => {
+                            ttState.hoverKeys = new Set();
+                            renderMain();
+                        });
+                        return row;
+                    })
+                    : [el('div', { text: 'No routes pass through this LED' })])
+            );
+            tooltip.style.display = 'block';
+            const { offsetWidth: w, offsetHeight: h } = tooltip;
+            tooltip.style.left = Math.min(x + 12, window.innerWidth - w - 8) + 'px';
+            tooltip.style.top = Math.min(y + 12, window.innerHeight - h - 8) + 'px';
+        }
+
+        function hideLedRoutesTooltip() {
+            document.getElementById('tt-led-tooltip').style.display = 'none';
+        }
+
+        function setupLedRouteTooltip() {
+            const tooltip = el('div', { id: 'tt-led-tooltip', className: 'tt-led-tooltip' });
+            document.body.appendChild(tooltip);
+            // Pan/zoom captures the pointer, so the click target is the container; hit-test the point instead
+            let downX = 0, downY = 0;
+            document.addEventListener('pointerdown', (event) => {
+                downX = event.clientX;
+                downY = event.clientY;
+            }, true);
+            document.addEventListener('click', (event) => {
+                if (event.target.closest && event.target.closest('#tt-led-tooltip')) return;
+                if (Math.hypot(event.clientX - downX, event.clientY - downY) > 5) return;
+                const hit = document.elementFromPoint(event.clientX, event.clientY);
+                const led = hit && hit.closest && hit.closest('g.led-component[data-ref]');
+                if (led) {
+                    showLedRoutesTooltip(led.getAttribute('data-ref'), event.clientX, event.clientY);
+                } else {
+                    hideLedRoutesTooltip();
+                }
+            });
+            document.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape') hideLedRoutesTooltip();
+            });
+        }
+
+        // Moves the map into the main area and wires the panel buttons (shared by the timetable and tracked views)
+        function setupTimetableLayout() {
+            document.getElementById('timetable-main').appendChild(document.querySelector('.pcb-container'));
+            document.getElementById('tt-all').addEventListener('click', () => {
+                ttState.routes.forEach(r => ttState.selected.add(r.key));
+                trackState.selectNew = true;
+                renderPanel();
+                renderMain();
+            });
+            document.getElementById('tt-none').addEventListener('click', () => {
+                ttState.selected.clear();
+                trackState.selectNew = false;
+                renderPanel();
+                renderMain();
+            });
+            const toggle = document.getElementById('tt-toggle');
+            const setPanelHidden = (hidden) => {
+                document.body.classList.toggle('panel-hidden', hidden);
+                const label = hidden ? 'Show panel' : 'Hide panel';
+                toggle.setAttribute('aria-label', label);
+                toggle.title = label;
+                toggle.setAttribute('aria-expanded', String(!hidden));
+            };
+            setPanelHidden(window.matchMedia('(max-width: 768px)').matches);
+            toggle.addEventListener('click', () => {
+                setPanelHidden(!document.body.classList.contains('panel-hidden'));
+                // The map only re-fits on window resize, so fire one after the panel size changes
+                window.dispatchEvent(new Event('resize'));
+            });
+        }
+
+        async function initTimetable() {
+            const title = document.getElementById('tt-title');
+            const meta = document.getElementById('tt-meta');
+            setupTimetableLayout();
+
+            try {
+                const versions = await (await fetch(BASE_PATH + '/api/timetables')).json();
+                if (!versions.length) throw new Error('No timetables have been generated yet');
+                const requested = new URLSearchParams(window.location.search).get('version');
+                ttState.version = versions.includes(requested) ? requested : versions[0];
+
+                const response = await fetch(`${BASE_PATH}/api/timetable_${ttState.version}.json`);
+                if (!response.ok) throw new Error(`Timetable request failed (${response.status})`);
+                const data = await response.json();
+
+                let routeColours = {};
+                try { routeColours = await (await fetch(BASE_PATH + '/api/routeColors')).json(); } catch (error) { console.error('Error loading route colours:', error); }
+                // Prefer the configured route colour (by route ID, then short name) over the LED colour in the timetable
+                const trueColour = route => {
+                    for (const key of [route.routeId, String(route.routeId).split('_')[0], route.routeShortName]) {
+                        const rgb = hexToRgb(routeColours[key]);
+                        if (rgb) return rgb;
+                    }
+                    return route.color;
+                };
+
+                ttState.routes = (data.routes || []).map((route, index) => ({ ...route, color: trueColour(route), key: String(index) }));
+                ttState.routes.forEach(r => ttState.selected.add(r.key));
+                assignRouteLabels(ttState.routes);
+                ttState.ledRoutes = buildLedRouteIndex(ttState.routes);
+                setupLedRouteTooltip();
+                title.textContent = 'Timetable ' + ttState.version.replace(/_/g, '.').replace(/^V/, 'v');
+                meta.textContent = `Date: ${data.date || 'unknown'} · Generated: ${data.generatedAt || 'unknown'} · ${ttState.routes.length} routes`;
+                renderPanel();
+                renderMain();
+            } catch (error) {
+                console.error('Error loading timetable:', error);
+                title.textContent = 'Timetable unavailable';
+                meta.textContent = error.message;
+            }
+        }
+
+        // ---- Tracked trains view (/tracked) ----
+        // A train's trail is the sequence of blocks it was seen on across recent polls of /api/trackedtrains.
+        // Trails come from block changes, so a new vehicle ID (Sydney changes IDs on route changes) starts a new trail.
+        const TRACK_HISTORY_POLLS = 2000;
+        const TRACK_DEFAULT_REFRESH_SECONDS = 20;
+        // selectNew: newly added trails are selected while every trail is selected
+        const trackState = { poll: 0, trails: new Map(), routeColours: {}, refreshSeconds: TRACK_DEFAULT_REFRESH_SECONDS, keySignature: '', selectNew: true };
+
+        function hexToRgb(hex) {
+            const match = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+            if (!match) return null;
+            const n = parseInt(match[1], 16);
+            return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        }
+
+        // Colour for a route such as RTTA_DEF, falling back to its short name (RTTA)
+        function trackRouteColour(route) {
+            const hex = trackState.routeColours[route] || trackState.routeColours[route.split('_')[0]];
+            return hexToRgb(hex) || [68, 68, 68];
+        }
+
+        // Trains without a vehicle ID (e.g. OUT-OF-SERVICE freight) are told apart by trip ID
+        function trackKey(train) {
+            return train.trainId === 'UNKNOWN' ? `UNKNOWN ${train.tripId ?? ''}` : train.trainId;
+        }
+
+        function recordTrackedTrains(trains) {
+            const poll = ++trackState.poll;
+            const seen = new Set();
+            for (const train of trains) {
+                // A vehicle changing to a different route colour starts a new trail (routes sharing a colour stay together)
+                const vehicle = trackKey(train);
+                const key = `${vehicle} ${trackRouteColour(train.route || '').join(',')}`;
+                const located = train.currentBlock > 0;
+                let trail = trackState.trails.get(key);
+                if (!trail) {
+                    trail = { key, vehicle, route: '', entries: [] };
+                    trackState.trails.set(key, trail);
+                    // Seed a new trail with the block the train came from, if the server knows it
+                    if (located && train.previousBlock > 0 && train.previousBlock !== train.currentBlock) {
+                        trail.entries.push({ block: train.previousBlock, poll: poll - 1 });
+                    }
+                }
+                if (train.route) trail.route = train.route;
+                seen.add(key);
+
+                const last = trail.entries[trail.entries.length - 1];
+                if (located) {
+                    if (!last || last.block !== train.currentBlock) trail.entries.push({ block: train.currentBlock, poll });
+                } else if (last && last.block > 0) {
+                    // Stale or unlocated: a block 0 entry marks a gap in the trail
+                    trail.entries.push({ block: 0, poll });
+                }
+            }
+
+            // Trains missing from this poll end their trail with a gap
+            for (const trail of trackState.trails.values()) {
+                if (seen.has(trail.key)) continue;
+                const last = trail.entries[trail.entries.length - 1];
+                if (last && last.block > 0) trail.entries.push({ block: 0, poll });
+            }
+
+            // Keep only the last TRACK_HISTORY_POLLS polls
+            const oldest = poll - TRACK_HISTORY_POLLS + 1;
+            for (const [key, trail] of trackState.trails) {
+                while (trail.entries.length && trail.entries[0].poll < oldest) trail.entries.shift();
+                if (!trail.entries.length) trackState.trails.delete(key);
+            }
+        }
+
+        // Each trail is shown as a route in the timetable panel, one row per train
+        function trailRoutes() {
+            return [...trackState.trails.values()].map(trail => ({
+                key: trail.key,
+                routeShortName: trail.route.split('_')[0] || 'Unknown',
+                label: trail.vehicle,
+                baseLabel: trail.vehicle,
+                color: trackRouteColour(trail.route),
+                blocks: trail.entries.map(entry => ({ blockNumber: entry.block })),
+                stops: []
+            }));
+        }
+
+        function refreshTrackedView(trainCount) {
+            // Trails selected in the previous refresh decide whether new trails get selected (none yet means the default, all selected)
+            const previousRoutes = ttState.routes;
+            if (previousRoutes.length) trackState.selectNew = previousRoutes.every(route => ttState.selected.has(route.key));
+            const previousKeys = new Set(previousRoutes.map(route => route.key));
+
+            ttState.routes = trailRoutes();
+            ttState.ledRoutes = buildLedRouteIndex(ttState.routes);
+            if (trackState.selectNew) {
+                for (const route of ttState.routes) {
+                    if (!previousKeys.has(route.key)) ttState.selected.add(route.key);
+                }
+            }
+
+            // Rebuild the panel only when trains appear or disappear, so hover and clicks are not interrupted
+            const keys = ttState.routes.map(route => route.key).sort().join('\n');
+            if (keys !== trackState.keySignature) {
+                trackState.keySignature = keys;
+                ttState.hoverKeys = new Set();
+                renderPanel();
+            }
+            renderMain();
+            document.getElementById('tt-meta').textContent =
+                `${trainCount} trains now · ${ttState.routes.length} trails (last ${TRACK_HISTORY_POLLS} polls) · updated ${new Date().toLocaleTimeString()}`;
+        }
+
+        async function pollTrackedTrains() {
+            try {
+                const response = await fetch(BASE_PATH + '/api/trackedtrains');
+                if (!response.ok) throw new Error(`Tracked trains request failed (${response.status})`);
+                const trains = await response.json();
+                recordTrackedTrains(trains);
+                refreshTrackedView(trains.length);
+            } catch (error) {
+                console.error('Error fetching tracked trains:', error);
+            }
+            setTimeout(pollTrackedTrains, trackState.refreshSeconds * 1000);
+        }
+
+        async function initTracked() {
+            const title = document.getElementById('tt-title');
+            setupTimetableLayout();
+            title.textContent = 'Tracked trains';
+
+            setupLedRouteTooltip();
+            try {
+                const status = await (await fetch(BASE_PATH + '/status')).json();
+                trackState.refreshSeconds = status.refreshInterval || TRACK_DEFAULT_REFRESH_SECONDS;
+                trackState.routeColours = await (await fetch(BASE_PATH + '/api/routeColors')).json();
+            } catch (error) {
+                console.error('Error loading tracked trains settings:', error);
+            }
+            pollTrackedTrains();
+        }
     </script>
 </body>
 

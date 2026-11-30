@@ -1,4 +1,4 @@
-import type { FeedMessage, GTFSRealtime, Entity } from 'gtfs-types';
+import { type RealtimeEntity, type RealtimeFeed, getTripId, getTripUpdate } from './gtfsRealtime';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as protobuf from 'protobufjs';
@@ -20,7 +20,7 @@ import loadStopsMap from './platforms';
 import { saveToCache, readFromCache } from './cache';
 import { TrainPair, checkForTrainPairs } from './trainPairs';
 import { log } from './customUtils';
-import { downloadStaticGTFS, generateTimetable } from './staticGTFS';
+import { downloadStaticGTFS, generateTimetableInWorker } from './staticGTFS';
 
 /**
  * Configuration for a rail network, loaded from config.json
@@ -29,17 +29,19 @@ interface RailNetworkConfig {
     GTFSRealtimeAPI: {
         url: Array<string>; // Endpoint for GTFS Realtime positions feed
         tripsUrl: Array<string> | undefined; // Endpoint for GTFS Realtime trips feed
-        keyHeader: string; // HTTP header name for API key
-        key: string | undefined; // API key (loaded from .env, not config.json)
+        keyHeader?: string; // HTTP header name for API key
+        key?: string; // API key (loaded from .env, not config.json)
         fetchIntervalSeconds: number; // How often to fetch updates
         format: string; // Structure of the response (e.g. "FeedMessage" or "GTFSRealtime")
         protocol: string; // Protocol of the response (e.g. "protobuf" or )
+        customProtobufPath?: string; // Optional custom path to gtfs-realtime.proto file (defaults to project root gtfs-realtime.proto)
     };
     GTFSStaticAPI?: {
         url: string; // Endpoint for GTFS Static zip release
         keyHeader?: string; // HTTP header name for API key
         key?: string; // API key (loaded from .env, not config.json)
         fetchIntervalDays: number; // How often to fetch updates
+        agencyFolders?: string[];
     };
     trainFilter: {
         entityID?: {
@@ -56,14 +58,25 @@ interface RailNetworkConfig {
         cacheGTFS?: boolean; // Whether to cache GTFS entities
         cacheTrackedTrains?: boolean; // Whether to cache tracked trains
         cacheIntervalSeconds?: number; // How often to save cache
+        timetableDwellTimeSeconds?: number; // Default dwell time for timetable stops when arrival and departure match
         displayThreshold: number; // Time in seconds to display trains after last update
         removeStaleVehiclesHours?: number; // How often to flush stale vehicles from tracked list
+        mergeOnTripId?: boolean; // Match tracked trains by trip ID within 10 km when vehicle ID does not match, and merge existing duplicates
+        removeMissingTrains?: boolean; // Remove tracked trains whose vehicle ID is no longer in the feed (trains with no vehicle ID are kept)
+    };
+    timetableOverrides?: {
+        terminalBlocks: number[];
+        routeTerminalBlocks: { [routeId: string]: number };
     };
     stops: { // Mapping of stop_id to stop_name and platform_id
         fileName: string; // Name of the stops.txt file (default: "stops.txt")
+        stopAliases?: string; // Name of a JSON file mapping realtime stop_id to an extra stop_id to add to tracked trains' stops with the same time
     };
     trackBlocks: {
         fileName: string; // Name of the KML file containing track block polygons (default: "trackBlocks.kml")
+    };
+    routeColors?: {
+        [routeKey: string]: string; // Hex colour (#rrggbb) for the map viewer, keyed by route_id (exact match, else longest key contained in route_id)
     };
     LEDRailsAPI: {
         APIVersions: Array<{
@@ -78,6 +91,9 @@ interface RailNetworkConfig {
         colors: {
             [key: string]: [number, number, number]; // Mapping of route names to [R,G,B] color values
         };
+        staticRouteColorKeys?: {
+            [routeIdOrShortName: string]: string; // Static GTFS route_id or route_short_name to a key in colors (route_id is matched first; for feeds where static route_ids differ from realtime, or where short names are shared by different route types)
+        };
     };
 }
 
@@ -89,14 +105,15 @@ export class RailNetwork {
     trackBlockBoundingBox: { minLat: number; maxLat: number; minLon: number; maxLon: number } | undefined;
     maxDisplayThreshold: number | undefined; // The maximum display threshold across all trackBlocks, used for more efficent train tracking
     stopsMap: Record<string, { stop_name: string; platform_code: string | undefined }> | undefined;
+    stopAliases: Map<string, string> | undefined; // Realtime stop_id to the stop_id to add alongside it (undefined unless configured)
 
-    entities: Entity[] = [];
+    entities: RealtimeEntity[] = [];
     ledRailsAPIs: LEDRailsAPI[] = [];
 
     trainPairs: TrainPair[] = [];
     invisibleTrains: string[] = [];
     trackedTrains: TrainInfo[] = [];
-    trainEntities: Entity[] = [];
+    trainEntities: RealtimeEntity[] = [];
 
     worstUpdateTimeMS: number | undefined; // A moving worst case average Time taken for the the full GTFS fetch
 
@@ -115,6 +132,15 @@ export class RailNetwork {
         // Synchronously read and parse the config JSON file (you can't use async in a constructor)
         const configFilePath = path.resolve(configFolderPath, 'config.json');
         this.config = JSON.parse(fs.readFileSync(configFilePath, 'utf-8'));
+
+        // Set the API key from .env file (AKL=xxxx, WLG=yyyy, etc) before any requests are made
+        const envKey = process.env[this.id];
+        if (envKey !== undefined) {
+            this.config.GTFSRealtimeAPI.key = envKey;
+            if (this.config.GTFSStaticAPI) {
+                this.config.GTFSStaticAPI.key = envKey;
+            }
+        }
 
         loadTrackBlocks(this);
         // Configuration for a rail network, loaded from config.json
@@ -141,6 +167,13 @@ export class RailNetwork {
             this.stopsMap = loadStopsMap(stopsPath);
         } else {
             this.stopsMap = undefined;
+        }
+
+        if (this.config.stops?.stopAliases) {
+            const stopAliasesPath = path.resolve(configFolderPath, this.config.stops.stopAliases);
+            this.stopAliases = new Map(Object.entries(JSON.parse(fs.readFileSync(stopAliasesPath, 'utf-8')) as Record<string, string>));
+        } else {
+            this.stopAliases = undefined;
         }
 
         if (this.config.LEDRailsAPI) {
@@ -184,26 +217,33 @@ export class RailNetwork {
         // if (this.config.GTFSStaticAPI && this.config.GTFSStaticAPI.fetchIntervalDays) {
         //     this.updateStaticGTFS(); // Initial check on startup
         //     setInterval(() => { this.updateStaticGTFS(); }, this.config.GTFSStaticAPI.fetchIntervalDays * 24 * 3600 * 1000);
-        // } 
-
-        // if (this.config.GTFSStaticAPI) {
-        //     generateTimetable(this);
         // }
     }
 
     /**
-     * Downloads the static GTFS file if configured.
+     * Downloads the static GTFS file and rebuilds the timetable when a new copy arrives.
+     *
+     * Static GTFS is only used to build timetables, which needs far more RAM and disk than a small production host has,
+     * so this is skipped when NODE_ENV=production unless TIMETABLE_GENERATION_ONLY=1.
      */
     async updateStaticGTFS() {
-        if (!this.config.GTFSStaticAPI) return;
-        if (await downloadStaticGTFS(
+        if (!this.config.GTFSStaticAPI || !this.config.GTFSStaticAPI.fetchIntervalDays) return;
+        const generationOnly = process.env.TIMETABLE_GENERATION_ONLY === '1';
+        if (process.env.NODE_ENV === 'production' && !generationOnly) return;
+
+        const downloaded = await downloadStaticGTFS(
             this.id,
             this.config.GTFSStaticAPI.url,
             this.config.GTFSStaticAPI.fetchIntervalDays,
             this.config.GTFSStaticAPI.keyHeader,
             this.config.GTFSStaticAPI.key
-        )) {
-            generateTimetable(this);
+        );
+        if (downloaded || generationOnly) {
+            await generateTimetableInWorker(this);
+        }
+        if (generationOnly) {
+            console.log('[TIMETABLE DEBUG] Generation-only mode complete; exiting.');
+            process.exit(0);
         }
     }
 
@@ -232,15 +272,18 @@ export class RailNetwork {
         }
     }
 
-    async fetchFromAPI(network: this, URL: string): Promise<FeedMessage | GTFSRealtime | undefined> {
+    async fetchFromAPI(network: this, URL: string): Promise<RealtimeFeed | undefined> {
         let response: Response;
         try {
+            const { keyHeader, key } = network.config.GTFSRealtimeAPI;
+            const headers = new Headers({
+                'Accept': network.config.GTFSRealtimeAPI.protocol === 'protobuf' ? 'application/x-protobuf' : 'application/json,application',
+                'Accept-Encoding': 'gzip, deflate, br',
+            });
+            if (keyHeader) headers.append(keyHeader, key ?? '');
             response = await fetch(URL, {
-                headers: new Headers({
-                    [network.config.GTFSRealtimeAPI.keyHeader]: network.config.GTFSRealtimeAPI.key ?? '',
-                    'Accept': network.config.GTFSRealtimeAPI.protocol === 'protobuf' ? 'application/x-protobuf' : 'application/json,application',
-                    'Accept-Encoding': 'gzip, deflate, br',
-                }),
+                headers,
+                signal: AbortSignal.timeout(network.config.GTFSRealtimeAPI.fetchIntervalSeconds * 2 * 1000),
                 redirect: 'follow',
             });
         } catch (error) {
@@ -260,7 +303,10 @@ export class RailNetwork {
             const buffer = Buffer.from(await response.arrayBuffer());
 
             // Load proto definition (assumes gtfs-realtime.proto is in project root)
-            const protoPath = path.resolve(__dirname, 'gtfs-realtime.proto');
+            let protoPath = path.resolve(__dirname, 'gtfs-realtime.proto');
+            if (this.config.GTFSRealtimeAPI.customProtobufPath) {
+                protoPath = path.resolve(this.configFolderPath, this.config.GTFSRealtimeAPI.customProtobufPath);
+            }
             let root;
             try {
                 root = await protobuf.load(protoPath);
@@ -292,12 +338,7 @@ export class RailNetwork {
             jsonData = response.json();
         }
 
-        let freshData;
-        if (this.config.GTFSRealtimeAPI.format === "FeedMessage") {
-            freshData = jsonData as FeedMessage;
-        } else {
-            freshData = jsonData as GTFSRealtime;
-        }
+        const freshData = jsonData as RealtimeFeed;
         return freshData;
     }
 
@@ -322,7 +363,7 @@ export class RailNetwork {
             Promise.all(tripPromises)
         ]);
 
-        const allPositionEntities: Entity[] = [];
+        const allPositionEntities: RealtimeEntity[] = [];
         for (const response of positionResponses) {
             // Save to file
             // if (response) {
@@ -343,22 +384,36 @@ export class RailNetwork {
             for (const tripBatch of tripResponses) {
                 if (tripBatch?.entity) {
                     for (const tripEntity of tripBatch.entity) {
-                        const matchingPositionEntity = allPositionEntities.find(posEntity => posEntity?.vehicle?.trip?.tripId === tripEntity?.tripUpdate?.trip?.tripId);
-                        if (matchingPositionEntity && tripEntity.tripUpdate) {
-                            matchingPositionEntity.tripUpdate = tripEntity.tripUpdate;
+                        const tripKey = getTripId(getTripUpdate(tripEntity)?.trip);
+                        const matchingPositionEntity = allPositionEntities.find(posEntity => getTripId(posEntity?.vehicle?.trip) === tripKey);
+                        const tripUpdate = getTripUpdate(tripEntity);
+                        if (matchingPositionEntity && tripUpdate) {
+                            matchingPositionEntity.tripUpdate = tripUpdate;
                         }
                     }
                 }
             }
         }
 
-        // Combine new entities with existing ones, removing duplicates by id
+        // Combine new entities with existing ones. SYD Vehicle ids change as freight trains pass signals, and trip ids
+        // are shared or reassigned, so with mergeOnTripId the feed entity id identifies each train.
         if (allPositionEntities.length > 0) {
-            this.entities = Array.from(
-                new Map(
-                    [...this.entities, ...allPositionEntities].map(e => [e.vehicle?.vehicle?.id, e])
-                ).values()
-            );
+            const mergeOnTripId = this.config.processingOptions.mergeOnTripId ?? false;
+            const combined = [...this.entities, ...allPositionEntities];
+            if (mergeOnTripId) {
+                const merged: RealtimeEntity[] = [];
+                for (const e of combined) {
+                    const vehicleId = e.vehicle?.vehicle?.id;
+                    const index = merged.findIndex(m => m.id === e.id || (vehicleId !== undefined && m.vehicle?.vehicle?.id === vehicleId));
+                    if (index >= 0) merged[index] = e;
+                    else merged.push(e);
+                }
+                this.entities = merged;
+            } else {
+                this.entities = Array.from(
+                    new Map(combined.map(e => [e.vehicle?.vehicle?.id, e])).values()
+                );
+            }
         }
 
         // Filter out train entities
@@ -373,8 +428,7 @@ export class RailNetwork {
             } else if (this.config.trainFilter.trip_ID) {
                 const { includes, excludes } = this.config.trainFilter.trip_ID;
                 this.trainEntities = this.entities.filter(entity => {
-                    const tripDescriptor = entity.vehicle?.trip as any;
-                    const tripId = tripDescriptor?.trip_id || tripDescriptor?.tripId; // Handle trip_id or tripId
+                    const tripId = getTripId(entity.vehicle?.trip);
 
                     if (!tripId) return false;
 
@@ -416,7 +470,7 @@ export class RailNetwork {
         for (let index = 0; index < this.ledRailsAPIs.length; index++) {
             const api = this.ledRailsAPIs[index];
             if (api) {
-                this.ledRailsAPIs[index] = generateLedMap(api, this.trackedTrains, this.invisibleTrains, this.trackBlocks, this.worstUpdateTimeMS);
+                this.ledRailsAPIs[index] = generateLedMap(api, this.trackedTrains, this.invisibleTrains, this.worstUpdateTimeMS);
             }
         }
     }

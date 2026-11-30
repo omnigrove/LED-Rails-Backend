@@ -90,3 +90,32 @@ export function safeParseInt(value: string | undefined, defaultValue: number): n
     const parsed = parseInt(value, 10);
     return isNaN(parsed) || parsed < 0 ? defaultValue : parsed;
 }
+
+const wildcardRegexCache = new Map<string, RegExp>();
+
+/**
+ * Looks up a route in a map keyed by route IDs. An exact key wins; otherwise the first
+ * key containing "*" whose anchored wildcard pattern matches the route is used (e.g., "NTH_*").
+ *
+ * @param route The route ID to look up
+ * @param routes Map of route IDs or wildcard patterns to values
+ * @returns The matched value, or undefined if no key matches
+ */
+export function findRouteValue<T>(route: string, routes: Record<string, T>): T | undefined {
+    if (routes[route] !== undefined) return routes[route];
+
+    for (const key of Object.keys(routes)) {
+        if (!key.includes('*')) continue;
+
+        let regex = wildcardRegexCache.get(key);
+        if (!regex) {
+            const escapedKey = key.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+            regex = new RegExp(`^${escapedKey.replace(/\*/g, '.*')}$`);
+            wildcardRegexCache.set(key, regex);
+        }
+
+        if (regex.test(route)) return routes[key];
+    }
+
+    return undefined;
+}

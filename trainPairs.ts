@@ -1,4 +1,4 @@
-import type { Entity } from 'gtfs-types';
+import { getRouteId, type RealtimeEntity } from './gtfsRealtime';
 
 // --- Configuration for Pair Detection ---
 const PAIR_CRITERIA = {
@@ -70,7 +70,7 @@ function calculateBearingDifference(bearing1: number, bearing2: number): number 
  *   - invisibleTrainIds: List of vehicle IDs for trains that are part of a pair ("invisible" trains)
  *   - trainPairs: Updated list of train pairs
  */
-export async function checkForTrainPairs(rawTrains: Entity[], trainPairs: TrainPair[]): Promise<{ invisibleTrainIds: string[], trainPairs: TrainPair[] }> {
+export async function checkForTrainPairs(rawTrains: RealtimeEntity[], trainPairs: TrainPair[]): Promise<{ invisibleTrainIds: string[], trainPairs: TrainPair[] }> {
     let invisibleTrainIds: string[] = [];
 
     // 1. Update and remove existing pairs if the distance criteria is breached
@@ -96,9 +96,9 @@ export async function checkForTrainPairs(rawTrains: Entity[], trainPairs: TrainP
     rawTrains = rawTrains.filter(train => train.vehicle?.timestamp && train.vehicle?.timestamp >= timeNow - 30); // Filter out trains older than 30 seconds
 
     for (let i = 0; i < rawTrains.length; i++) {
-        const trainAEntity = rawTrains[i] as Entity;
+        const trainAEntity = rawTrains[i] as RealtimeEntity;
         for (let j = i + 1; j < rawTrains.length; j++) {
-            const trainBEntity = rawTrains[j] as Entity;
+            const trainBEntity = rawTrains[j] as RealtimeEntity;
 
             const posA = trainAEntity.vehicle!.position!;
             const posB = trainBEntity.vehicle!.position!;
@@ -119,8 +119,8 @@ export async function checkForTrainPairs(rawTrains: Entity[], trainPairs: TrainP
             const bearingDiff = calculateBearingDifference(posA.bearing!, posB.bearing!); // Calculate bearing difference in degrees
             if (bearingDiff > PAIR_CRITERIA.maxBearingDiff) continue;
 
-            const routeA = trainAEntity.vehicle?.trip?.route_id;
-            const routeB = trainBEntity.vehicle?.trip?.route_id;
+            const routeA = getRouteId(trainAEntity.vehicle?.trip);
+            const routeB = getRouteId(trainBEntity.vehicle?.trip);
             if (routeA && routeB && routeA !== routeB) continue; // Skip if trains are on different routes (undefined and route is allowed)
 
             // All criteria met for a new pair
